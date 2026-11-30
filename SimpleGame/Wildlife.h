@@ -128,6 +128,7 @@ namespace Wildlife
                 else if(resident && a.cooldown<=0)
                 {
                     resident->life.health=std::max(0.f,resident->life.health-5);
+                    GameAudio::Emit(GameAudio::Cue::ResidentHurt, resident->p.x, resident->p.y);
                     resident->life.hitFlash=Society::HitFlashDuration;
                     a.cooldown=1.8;
                     w.dirty=true;
@@ -137,6 +138,7 @@ namespace Wildlife
                 else if(!resident && a.cooldown<=0 && w.wildlifePlayerCooldown<=0)
                 {
                     w.player.health=std::max(0.f,w.player.health-PlayerDamage(a.species));
+                    GameAudio::Emit(GameAudio::Cue::PlayerHurt, w.player.p.x, w.player.p.y);
                     a.cooldown=1.8;w.wildlifePlayerCooldown=1;
                     if(w.player.health<=0)Game::Die(w,Story::VillageRaid);
                 }
@@ -178,6 +180,8 @@ namespace Wildlife
         }
         if(!nearest)return false;
         nearest->health=std::max(0.f,nearest->health-LevelOne::Damage(w.levelOne));nearest->chasing=nearest->species<3;
+        GameAudio::Emit(GameAudio::Cue::Attack, w.player.p.x, w.player.p.y);
+        GameAudio::Emit(GameAudio::Cue::MonsterHit, nearest->actor.p.x, nearest->actor.p.y);
         nearest->hitFlash=Society::HitFlashDuration;
         w.wildlifePlayerCooldown=.5;
         if(nearest->health<=0){nearest->respawn=45;w.player.bread=std::min(1000,w.player.bread+1);++w.player.echo[0];}

@@ -18,6 +18,7 @@ Distributed under the What The Hell License.
 #include "GameScene.h"
 #include "LevelOneView.h"
 #include "WorldMonitor.h"
+#include "AudioEngine.h"
 
 using namespace Game;
 World g_World;
@@ -25,6 +26,7 @@ std::unique_ptr<Renderer> g_Renderer;
 std::unique_ptr<GameScene> g_Scene;
 std::unique_ptr<LevelOneView> g_LevelView;
 std::unique_ptr<WorldMonitor> g_Monitor;
+GameAudio::Engine g_Audio;
 std::vector<Site> g_Sites;
 bool g_Keys[256] = {};
 double g_LastTick = 0;
@@ -39,6 +41,19 @@ double g_AffinityRefresh = -1;
 uint64_t g_AffinityRevision = 0;
 size_t g_AffinityPopulation = 0;
 std::vector<size_t> g_AffinityRanking;
+constexpr double AffinityFeedbackDuration = 1.65;
+constexpr float AffinityFeedbackWidth = 130, AffinityFeedbackHeight = 25;
+constexpr float AffinityFeedbackRise = 8;
+
+struct AffinityFeedback
+{
+    int npcId = 0;
+    int gain = 0;
+    double startedAt = 0;
+};
+
+AffinityFeedback g_AffinityFeedback;
+std::uint64_t g_NextAffinityFeedbackId = 1;
 PlayerProfile g_ProfileDraft;
 int g_ProfileField = 0;
 bool g_ProfileSelected = false;
@@ -1685,6 +1700,20 @@ void AffinityPanel()
     Wrap(dx, y + h - 82, 298, L"\ub300\ud654 +5 \u00b7 \ube75 +25 \u00b7 \uce58\ub8cc +35\n\uac70\ub798 +2 \u00b7 \uc218\ub828 +5\n\uc704\ud611 -40 \u00b7 \uacf5\uaca9 -15", g_Muted, 12);
 }
 
+void DrawAffinityGain(float x, float y, float progress)
+{
+    const float opacity = std::min(1.f, (1.f - progress) * 4.f);
+    y -= AffinityFeedbackRise * std::min(1.f, progress * 9.f);
+    const Color glow(.98f, .84f, .48f, opacity);
+    Box(x, y, AffinityFeedbackWidth, AffinityFeedbackHeight, Color(.08f, .16f, .12f, .95f * opacity));
+    const float bottom = y + AffinityFeedbackHeight - 1;
+    Line(x, bottom, x + AffinityFeedbackWidth, bottom, 1, Color(.60f, .82f, .55f, .84f * opacity));
+    Text(x + 24, y + 3, L"\ud638\uac10\ub3c4 " + Affinity::Signed(g_AffinityFeedback.gain), glow, 15);
+    const float spark = 3.f + 3.f * std::sin(std::min(1.f, progress * 4.f) * 3.14159265f);
+    Line(x + 13 - spark, y + 12, x + 13 + spark, y + 12, 1, glow);
+    Line(x + 13, y + 12 - spark, x + 13, y + 12 + spark, 1, glow);
+}
+
 void RenderUI()
 {
     if (g_Panel == 4)
@@ -1817,6 +1846,23 @@ void RenderUI()
             SidePanel();
         }
     }
+    const float gainProgress = (float)((glfwGetTime() - g_AffinityFeedback.startedAt) / AffinityFeedbackDuration);
+    const bool showGain = g_AffinityFeedback.gain > 0 && gainProgress >= 0 && gainProgress < 1;
+    if (showGain && !g_Dialog && !g_Panel)
+    {
+        const auto* resident = Society::Find(g_World, g_AffinityFeedback.npcId);
+        if (resident && resident->life.alive)
+        {
+            const auto screen = g_Scene->Project(resident->p);
+            const float x = (float)(screen.x / g_UiScale) - AffinityFeedbackWidth * .5f;
+            const float y = (float)((screen.y - 108 * g_Scene->zoom) / g_UiScale) - AffinityFeedbackHeight - 6;
+            if (x >= 0 && x + AffinityFeedbackWidth <= w && y - AffinityFeedbackRise >= 105 &&
+                y + AffinityFeedbackHeight <= h - 76)
+            {
+                DrawAffinityGain(x, y, gainProgress);
+            }
+        }
+    }
     if (g_Dialog)
     {
         g_Buttons.clear();
@@ -1834,8 +1880,14 @@ void RenderUI()
             Text(x + 26, y + 144, L"\ud638\uac10\ub3c4 " + Affinity::Signed(n.relationship) + L"  " + Affinity::Tier(n.relationship) +
                  L"  \u00b7  \uc2e0\ub8b0 " + std::to_wstring(n.trust) + L"/3", AffinityColor(n.relationship), 14);
             if (n.affinity.lastChange >= 0)
+            {
                 Text(x + 300, y + 144, std::wstring(Affinity::ReasonName(n.affinity.lastReason)) + L" " +
                      Affinity::Signed(n.affinity.lastDelta), g_Accent, 13);
+            }
+            if (showGain && n.id == g_AffinityFeedback.npcId)
+            {
+                DrawAffinityGain(x + dw - AffinityFeedbackWidth - 26, y + 141, gainProgress);
+            }
         }
         float by = y + 178;
         for (const auto& c : choices)
@@ -2007,6 +2059,87 @@ void Update(float dt)
     RefreshTargets();
 }
 
+void UpdateAffinityFeedback(double now)
+{
+    const auto& affinity = g_World.affinity;
+    if (g_NextAffinityFeedbackId == affinity.nextId)
+    {
+        return;
+    }
+    for (const auto& event : affinity.events)
+    {
+        if (event.id < g_NextAffinityFeedbackId || event.after <= event.before)
+        {
+            continue;
+        }
+        const int gain = event.after - event.before;
+        if (g_AffinityFeedback.npcId == event.npcId && g_AffinityFeedback.startedAt == now)
+        {
+            g_AffinityFeedback.gain += gain;
+        }
+        else
+        {
+            g_AffinityFeedback = {event.npcId, gain, now};
+        }
+        const auto* resident = Society::Find(g_World, event.npcId);
+        if (resident)
+        {
+            GameAudio::Emit(GameAudio::Cue::AffinityGain, resident->p.x, resident->p.y);
+        }
+    }
+    g_NextAffinityFeedbackId = affinity.nextId;
+}
+
+void UpdateAudio(float dt, bool encounter)
+{
+    GameAudio::Context context;
+    context.audible =
+        g_Focused && g_Panel != 4 && !(encounter && (g_LevelView->paused || CurrentLevel().judgementPending));
+    if (encounter)
+    {
+        context.scene = (std::uint64_t(CurrentLevel().generation) << 2) | (g_World.storyBattle.active ? 3u : 1u);
+        context.listenerX = CurrentLevel().p.x;
+        context.listenerY = CurrentLevel().p.y;
+    }
+    else
+    {
+        const auto position = g_World.player.p;
+        context.listenerX = position.x;
+        context.listenerY = position.y;
+        const int village = Society::NearestVillage(position);
+        const double distance = Distance(position, VillageCenter(village));
+        context.village = (float)std::max(0.0, std::min(1.0, (Society::VillageRadius + 100 - distance) / 350));
+        unsigned residents = 0, working = 0;
+        float danger = 0;
+        for (const auto& npc : g_World.npcs)
+        {
+            if (npc.life.alive && npc.life.village == village)
+            {
+                ++residents;
+                danger += npc.life.raidWeight;
+                working += npc.life.activity != Society::Recovering;
+            }
+        }
+        if (residents)
+        {
+            context.danger = danger / residents;
+            context.activity = std::min(1.f, working / 24.f);
+        }
+    }
+    g_Audio.Update(dt, context);
+    const auto space = encounter ? GameAudio::Space::Encounter : GameAudio::Space::World;
+    const auto& pending = GameAudio::Pending(space);
+    if (context.audible)
+    {
+        for (size_t i = 0; i < pending.count; ++i)
+        {
+            const auto& event = pending.events[i];
+            g_Audio.Play(event.cue, event.x, event.y);
+        }
+    }
+    GameAudio::ClearEvents();
+}
+
 void Idle()
 {
     auto updateStart = std::chrono::steady_clock::now();
@@ -2014,7 +2147,10 @@ void Idle()
     float dt = (float)std::max(0.0, std::min(.05, now - g_LastTick));
     g_LastTick = now;
     g_ToastTime = std::max(0.f, g_ToastTime - dt);
+    const bool encounter = InCombat();
     Update(dt);
+    UpdateAffinityFeedback(now);
+    UpdateAudio(dt, encounter);
     if (g_Monitor)
     {
         bool paused =
@@ -2143,6 +2279,11 @@ void KeyUp(unsigned char key, int, int)
 
 void SpecialKey(int key, int, int)
 {
+    if (key == GLFW_KEY_F9)
+    {
+        g_Audio.ToggleMute();
+        return;
+    }
     if (key == GLFW_KEY_F8)
     {
         bool loaded = Art::Reload();
@@ -2249,11 +2390,17 @@ void Visibility(int state)
     if (!g_Focused)
     {
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+        GameAudio::Context context;
+        context.audible = false;
+        g_Audio.Update(0, context);
+        GameAudio::ClearEvents();
     }
 }
 
 void OnClose()
 {
+    g_Audio.Shutdown();
+    GameAudio::ClearEvents();
     if (g_Monitor)
     {
         g_Monitor->Publish(g_World, true, true);
@@ -2342,7 +2489,9 @@ int main(int argc, char** argv)
     g_Scene.reset(new GameScene(*g_Renderer, g_World));
     g_Scene->width = g_Width;
     g_Scene->height = g_Height;
+    g_Audio.Initialize();
     bool loaded = Load(g_World, g_SaveBlocked);
+    g_NextAffinityFeedbackId = g_World.affinity.nextId;
     g_World.levelOne.active=false;
     Society::Initialize(g_World);
     g_Monitor.reset(new WorldMonitor());
@@ -2408,6 +2557,14 @@ int main(int argc, char** argv)
         g_Window,
         [](GLFWwindow* window, int key, int, int action, int mods)
         {
+            if (key == GLFW_KEY_F9)
+            {
+                if (action == GLFW_PRESS)
+                {
+                    SpecialKey(key, 0, 0);
+                }
+                return;
+            }
             if (g_Panel == 4)
             {
                 if (action == GLFW_RELEASE)
@@ -2574,7 +2731,7 @@ int main(int argc, char** argv)
     );
     Visibility(glfwGetWindowAttrib(g_Window, GLFW_FOCUSED));
     std::cout << "Level 1: auto-fire | WASD move | Space sprint | Esc/P pause | F1 resume field from world\n"
-              << "F6 toggle post-processing\n"
+              << "F6 toggle post-processing | F9 mute/unmute audio\n"
               << "WASD move | Space sprint | E interact | 1-3 choose | Q innate | R adjacent\n"
               << "J journal | C abilities | wheel zoom | Esc close panel | window close saves\n";
     while (!glfwWindowShouldClose(g_Window))

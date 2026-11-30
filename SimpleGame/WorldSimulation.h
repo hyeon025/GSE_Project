@@ -483,6 +483,7 @@ namespace Society
         }
         float damage = 6.f + n.power * .13f + (n.ability == Game::Body ? 3 : Secondary(n, Game::Body) ? 1 : 0);
         victim.life.health = std::max(0.f, victim.life.health - damage);
+        GameAudio::Emit(GameAudio::Cue::ResidentHurt, victim.p.x, victim.p.y);
         victim.life.hitFlash = HitFlashDuration;
         victim.life.target = n.id;
         if (n.life.activity == Raiding)
@@ -719,6 +720,7 @@ namespace Society
                 w.society.playerHitRecovery = 1.5;
                 float damage = l.playerProvoked > 0 ? 6 + n.power * .1f : 3 + n.power * .03f;
                 w.player.health = std::max(0.f, w.player.health - damage);
+                GameAudio::Emit(GameAudio::Cue::PlayerHurt, w.player.p.x, w.player.p.y);
                 if (l.activity == Raiding)
                 {
                     ++w.society.raids;
@@ -1197,6 +1199,8 @@ namespace Society
         n->life.playerChase = 0;
         n->life.cooldown = std::max(n->life.cooldown, .8);
         n->life.health = std::max(0.f, n->life.health - 22);
+        GameAudio::Emit(GameAudio::Cue::Attack, w.player.p.x, w.player.p.y);
+        GameAudio::Emit(GameAudio::Cue::ResidentHurt, n->p.x, n->p.y);
         n->life.hitFlash = HitFlashDuration;
         w.player.echo[0] += 2;
         ++w.player.echo[5];

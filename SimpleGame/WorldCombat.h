@@ -23,6 +23,7 @@ namespace WorldCombat
         shot.p={w.player.p.x,w.player.p.y};shot.direction={delta.x/length,delta.y/length};
         shot.remaining=Range(w);shot.damage=LevelOne::Damage(w.levelOne);shot.speed=430;shot.hostile=false;
         w.worldShots.push_back(shot);w.worldShotTimer=LevelOne::Cooldown(w.levelOne);
+        GameAudio::Emit(GameAudio::Cue::Attack, w.player.p.x, w.player.p.y);
         w.worldAttackAnimation=AnimationDuration;w.worldAttackAim=delta;
         return true;
     }
@@ -47,6 +48,7 @@ namespace WorldCombat
                     Wildlife::InitializeStats(animal,w.levelOne);
                     if(animal.health<=0 || Game::Distance(animal.actor.p,{shot.p.x,shot.p.y})>(animal.species==2?23:16))continue;
                     animal.health=std::max(0.f,animal.health-shot.damage);
+                    GameAudio::Emit(GameAudio::Cue::MonsterHit, animal.actor.p.x, animal.actor.p.y);
                     animal.hitFlash=Society::HitFlashDuration;
                     animal.chasing=animal.species<3;shot.remaining=0;w.dirty=true;
                     if(animal.health<=0)

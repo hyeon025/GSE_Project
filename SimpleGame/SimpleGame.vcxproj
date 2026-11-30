@@ -178,6 +178,8 @@
     <ClInclude Include="CharacterMotion.h" />
     <ClInclude Include="CharacterStyle.h" />
     <ClInclude Include="PlayerProfile.h" />
+    <ClInclude Include="AudioEvents.h" />
+    <ClInclude Include="AudioEngine.h" />
     <ClInclude Include="CharacterMesh.h" />
     <ClInclude Include="ArtAsset.h" />
     <ClInclude Include="ArtPresentation.h" />
@@ -263,6 +265,9 @@
       <PrecompiledHeader Condition="'$(Configuration)'=='Debug'">NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="SimpleGame.cpp" />
+    <ClCompile Include="AudioEngine.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
@@ -287,7 +292,7 @@
       <PreprocessorDefinitions>GLEW_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>opengl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>opengl32.lib;xaudio2.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

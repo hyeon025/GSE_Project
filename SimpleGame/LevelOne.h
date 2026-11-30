@@ -9,6 +9,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "AudioEvents.h"
 
 namespace LevelOne
 {
@@ -513,13 +514,17 @@ namespace LevelOne
         Notice(s, L"\ub808\ubca8 1 \u00b7 \uc7bf\ube5b \uacbd\uc791\uc9c0");
     }
 
-    inline void Hurt(Session& s, float damage)
+    inline void Hurt(Session& s, float damage, bool audible = true)
     {
-        if (s.invulnerable > 0 || s.phase != Fighting)
+        if (s.invulnerable > 0 || s.phase != Fighting || damage <= 0)
         {
             return;
         }
         s.health = std::max(0.0f, s.health - damage);
+        if (audible)
+        {
+            GameAudio::Emit(GameAudio::Cue::PlayerHurt, s.p.x, s.p.y, GameAudio::Space::Encounter);
+        }
         s.invulnerable = 0.85f;
         s.effects.push_back({s.p, 0.3f, false});
         if (s.health <= 0)
@@ -548,6 +553,10 @@ namespace LevelOne
             direction = Point(1, 0);
         }
         s.projectiles.push_back({from, direction, range, damage, speed, hostile});
+        if (!hostile)
+        {
+            GameAudio::Emit(GameAudio::Cue::Attack, from.x, from.y, GameAudio::Space::Encounter);
+        }
     }
 
     inline void Kill(Session& s, Enemy& enemy)
@@ -710,7 +719,7 @@ namespace LevelOne
         if (s.encounter == 1 && s.elapsed >= 45)
         {
             s.invulnerable = 0;
-            Hurt(s, MaxHealth(s));
+            Hurt(s, MaxHealth(s), false);
             return;
         }
         if (s.encounter == 1 && s.elapsed >= 30 && s.elapsed - dt < 30)
@@ -951,6 +960,12 @@ namespace LevelOne
                         if (Distance(shot.p, enemy.p) < (enemy.kind == Boss ? 23 : 15))
                         {
                             enemy.health -= shot.damage;
+                            GameAudio::Emit(
+                                GameAudio::Cue::MonsterHit,
+                                enemy.p.x,
+                                enemy.p.y,
+                                GameAudio::Space::Encounter
+                            );
                             enemy.flash = HitFlashDuration;
                             shot.remaining = 0;
                             if (enemy.kind == Boss && s.encounter == 3 && !s.judgementSeen &&

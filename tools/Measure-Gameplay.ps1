@@ -20,7 +20,7 @@ call "$developer" -arch=x64 >nul
 if errorlevel 1 exit /b 1
 msbuild SimpleGame\Dependencies\GLFW\GLFW.vcxproj /nologo /v:minimal /p:Configuration=Release /p:Platform=x64
 if errorlevel 1 exit /b 1
-cl /nologo /DGLEW_STATIC /D_CRT_SECURE_NO_WARNINGS /I SimpleGame\Dependencies\GLEW\glew-2.2.0\include /EHsc /O2 /std:c++14 /MD /Fo:x64\perf\play-objects\ /Fe:"$out\$Label.exe" tests\PlayLoopBenchmark.cpp SimpleGame\ArtAsset.cpp SimpleGame\ArtPresentation.cpp SimpleGame\Renderer.cpp SimpleGame\RendererBatch.cpp SimpleGame\RendererStorage.cpp SimpleGame\RendererText.cpp SimpleGame\RendererProfile.cpp SimpleGame\CharacterMesh.cpp SimpleGame\WorldMonitor.cpp SimpleGame\Dependencies\GLEW\glew-2.2.0\src\glew.c /link SimpleGame\Dependencies\GLFW\build\x64\Release\glfw3.lib opengl32.lib gdi32.lib user32.lib shell32.lib
+cl /nologo /DGLEW_STATIC /D_CRT_SECURE_NO_WARNINGS /I SimpleGame\Dependencies\GLEW\glew-2.2.0\include /EHsc /O2 /std:c++14 /MD /Fo:x64\perf\play-objects\ /Fe:"$out\$Label.exe" tests\PlayLoopBenchmark.cpp SimpleGame\ArtAsset.cpp SimpleGame\ArtPresentation.cpp SimpleGame\Renderer.cpp SimpleGame\RendererBatch.cpp SimpleGame\RendererStorage.cpp SimpleGame\RendererText.cpp SimpleGame\RendererProfile.cpp SimpleGame\CharacterMesh.cpp SimpleGame\WorldMonitor.cpp SimpleGame\AudioEngine.cpp SimpleGame\Dependencies\GLEW\glew-2.2.0\src\glew.c /link SimpleGame\Dependencies\GLFW\build\x64\Release\glfw3.lib opengl32.lib gdi32.lib user32.lib shell32.lib xaudio2.lib ole32.lib
 "@ | Set-Content -LiteralPath $command -Encoding Default
 Push-Location $root
 try {
