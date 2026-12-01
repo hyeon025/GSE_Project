@@ -3,6 +3,7 @@
 #include "GameScene.h"
 #include "LevelOne.h"
 #include "CombatActors.h"
+#include "PixelUi.h"
 
 class LevelOneView
 {
@@ -32,12 +33,12 @@ public:
         return scene.Project(Game::Vec(p.x, p.y));
     }
 
-    void Ring(LevelOne::Point p, float radius, Color color, float thickness = 1)
+    void Ring(LevelOne::Point p, float radius, Color color, float thickness = 1, int segments = 64)
     {
         Game::Vec previous = Project(LevelOne::Point(p.x + radius, p.y));
-        for (int i = 1; i <= 64; ++i)
+        for (int i = 1; i <= segments; ++i)
         {
-            double a = i * 6.2831853 / 64;
+            double a = i * 6.2831853 / segments;
             auto next = Project(LevelOne::Point(p.x + std::cos(a) * radius, p.y + std::sin(a) * radius));
             scene.r.Line((float)previous.x, (float)previous.y, (float)next.x, (float)next.y, thickness, color);
             previous = next;
@@ -90,7 +91,7 @@ public:
 
     float BossWindupProgress(const LevelOne::Enemy& enemy) const
     {
-        const auto pattern = LevelOne::CurrentBossPattern(enemy, level.encounter);
+        const auto pattern = LevelOne::CurrentBossPattern(enemy, level.encounter, level.phaseTwo);
         return std::max(0.f, std::min(1.f, 1.f - enemy.windup / LevelOne::BossWindup(pattern)));
     }
 
@@ -102,26 +103,45 @@ public:
             Ring(drawPosition, 24, Color(.78f, .42f, .33f, .7f), 2);
             return;
         }
+        struct BossAppearance
+        {
+            const char* asset;
+            float healthBarHeight;
+        };
+        // Health bar heights clear the projected silhouettes at all 24 facings.
+        static constexpr BossAppearance bossAppearances[] = {
+            {"BOSS_RaidCaptain", 138.f},
+            {"BOSS_Abelon", 188.f},
+            {"BOSS_Enoch", 205.f}
+        };
+        const bool isBoss = enemy.kind == LevelOne::Boss;
+        const auto* bossAppearance =
+            isBoss && level.encounter >= 1 && level.encounter <= 3 ? &bossAppearances[level.encounter - 1] : nullptr;
+
         Art::DrawRequest imported;
-        imported.deferAnimation = true;
         imported.pixelDepth = true;
         imported.preciseDepth = true;
         imported.assets = {
-            enemy.kind == LevelOne::Boss     ? "MOB_Bear"
+            bossAppearance                   ? bossAppearance->asset
+            : isBoss                         ? "MOB_Bear"
             : enemy.kind == LevelOne::Runner ? "MOB_Wolf"
             : enemy.kind == LevelOne::Archer ? "MOB_AshenRevenant"
                                              : "MOB_Boar"
         };
         imported.x = (float)p.x;
         imported.y = (float)p.y;
-        imported.scale = scene.zoom * (enemy.kind == LevelOne::Boss ? 1.5f : 1.f);
-        imported.clip = enemy.windup > 0 ? "Attack" : "Walk";
-        imported.seconds = scene.world.time;
-        if (enemy.kind == LevelOne::Boss && enemy.windup > 0)
+        imported.scale = scene.zoom * (isBoss ? 1.5f : 1.f);
+        if (!bossAppearance)
         {
-            imported.normalizedTime = true;
-            imported.loop = false;
-            imported.seconds = BossWindupProgress(enemy);
+            imported.deferAnimation = true;
+            imported.clip = enemy.windup > 0 ? "Attack" : "Walk";
+            imported.seconds = scene.world.time;
+            if (isBoss && enemy.windup > 0)
+            {
+                imported.normalizedTime = true;
+                imported.loop = false;
+                imported.seconds = BossWindupProgress(enemy);
+            }
         }
         imported.hitFlash = enemy.flash / LevelOne::HitFlashDuration;
         const auto direction = LevelOne::EnemyFacing(level, enemy);
@@ -131,7 +151,7 @@ public:
         const int facingStep = (int)std::round(Wildlife::Yaw({direction.x, direction.y}) / angleStep);
         imported.yaw = ((facingStep + facingSteps) % facingSteps) * angleStep;
         bool loaded = Art::Draw(scene.r, imported);
-        if (!loaded && enemy.kind == LevelOne::Boss)
+        if (!loaded && isBoss)
         {
             BossFallback((float)p.x, (float)p.y, imported.hitFlash);
         }
@@ -153,8 +173,9 @@ public:
                 imported.hitFlash
             );
         }
-        float width = enemy.kind == LevelOne::Boss ? 70 : 28;
-        float top = (float)p.y - (enemy.kind == LevelOne::Boss ? 128 : 62) * scene.zoom;
+        const float width = isBoss ? 70.f : 28.f;
+        const float healthBarHeight = loaded && bossAppearance ? bossAppearance->healthBarHeight : (isBoss ? 128.f : 62.f);
+        const float top = (float)p.y - healthBarHeight * scene.zoom;
         scene.r.Rect((float)p.x - width * .5f, top, width, 4, Color(.10f, .12f, .11f));
         scene.r.Rect(
             (float)p.x - width * .5f,
@@ -165,7 +186,7 @@ public:
         );
         if (enemy.flash > 0)
         {
-            Ring(drawPosition, enemy.kind == LevelOne::Boss ? 24.f : 17.f, Color(2.f, 1.7f, 1.2f, enemy.flash * 4), 2);
+            Ring(drawPosition, isBoss ? 24.f : 17.f, Color(2.f, 1.7f, 1.2f, enemy.flash * 4), 2);
         }
         if (enemy.id == level.targetId)
         {
@@ -246,7 +267,8 @@ public:
         RangeNode,
         BossWarningNode,
         WindupNode,
-        LevelFlashNode
+        LevelFlashNode,
+        BossGroundImpactNode
     };
 
     void EnsureSession()
@@ -455,6 +477,25 @@ public:
             );
             warning.order = 1;
         }
+        if (level.bossGroundImpact.remaining > 0)
+        {
+            auto local = level.bossGroundImpact;
+            const auto origin = local.p;
+            local.aim = {local.aim.x - origin.x, local.aim.y - origin.y};
+            local.p = {};
+            auto& impact = Place(
+                {BossGroundImpactNode},
+                root,
+                origin,
+                local,
+                [this](const LevelOne::BossGroundImpact& data)
+                {
+                    DrawBossGroundImpact(data);
+                },
+                ActorLayer::Ground
+            );
+            impact.order = 1;
+        }
         for (const auto& enemy : level.enemies)
         {
             auto& actor = Place(
@@ -567,26 +608,26 @@ public:
         mx = mouseX / scale;
         my = mouseY / scale;
         buttons.clear();
-        Rect(0, 0, width, 92, Color(.05f, .075f, .067f, .96f));
-        Text(24, 12, LevelOne::AreaName(level), Color(.91f, .91f, .85f), 20);
+        PaperPanel(0, 0, width, 92);
+        Text(24, 12, LevelOne::AreaName(level), PixelUi::Ink(), 20);
         Text(
             24,
             45,
             L"\uc0dd\uba85 " + std::to_wstring((int)level.health) + L" / " +
                 std::to_wstring((int)LevelOne::MaxHealth(level)),
-            Color(.81f, .85f, .79f),
+            PixelUi::Ink(),
             14
         );
         Bar(24, 72, 260, level.health / LevelOne::MaxHealth(level), Color(.68f, .32f, .27f));
         Bar(24, 82, 260, level.stamina / 100, Color(.38f, .61f, .47f));
-        Text(324, 16, L"Lv. " + std::to_wstring(level.level), Color(.60f, .85f, .73f), 22);
+        Text(324, 16, L"Lv. " + std::to_wstring(level.level), PixelUi::Ink(), 22);
         Text(
             407,
             19,
             level.level == 30 ? L"\ucd5c\uace0 \ub808\ubca8"
                               : L"\uacbd\ud5d8\uce58 " + std::to_wstring(level.xp) + L" / " +
                                     std::to_wstring(LevelOne::NextXp(level)),
-            Color(.70f, .78f, .73f),
+            PixelUi::Ink(),
             14
         );
         Bar(324, 52, 248, level.level == 30 ? 1.f : (float)level.xp / LevelOne::NextXp(level), Color(.42f, .75f, .64f));
@@ -594,17 +635,21 @@ public:
             324,
             66,
             L"\ucc98\uce58 " + std::to_wstring(level.kills) + L"    \uc601\ud63c\uc11d " + std::to_wstring(level.souls),
-            Color(.75f, .79f, .72f),
+            PixelUi::Ink(),
             13
         );
         Text(
             width - 230,
             19,
             L"\ud68c\uc0c9 \uc11d\uad81 +" + std::to_wstring(level.weapon),
-            Color(.88f, .79f, .55f),
+            PixelUi::Ink(),
             16
         );
-        PauseButton(width - 60, 49);
+        const bool showBossClearBanner = !paused && !level.judgementPending && LevelOne::HasNextBoss(level);
+        if (!showBossClearBanner)
+        {
+            PauseButton(width - 60, 49);
+        }
         const LevelOne::Enemy* boss = nullptr;
         for (const auto& enemy : level.enemies)
         {
@@ -614,12 +659,17 @@ public:
                 break;
             }
         }
-        if (boss)
+        if (showBossClearBanner)
+        {
+            DrawBossClearBanner();
+        }
+        else if (boss)
         {
             DrawBossHud(*boss);
         }
         else if (level.encounter == 0)
         {
+            PaperPanel(14, 104, 244, level.bossState == 0 ? 136.f : 36.f);
             Text(
                 24,
                 112,
@@ -628,7 +678,7 @@ public:
                 : level.phase == LevelOne::Cleared
                     ? L"\uacbd\uc791\uc9c0\uc758 \ubd88\ube5b\uc774 \ub3cc\uc544\uc654\ub2e4"
                     : L"\ud30c\ubc0d \ubaa9\ud45c",
-                Color(.86f, .81f, .64f),
+                PixelUi::Ink(),
                 17
             );
             if (level.bossState == 0)
@@ -637,28 +687,28 @@ public:
                     24,
                     143,
                     L"\uc601\ud63c\uc11d " + std::to_wstring(std::min(LevelOne::SoulGoal, level.souls)) + L" / 12",
-                    Color(.70f, .83f, .74f),
+                    PixelUi::Ink(),
                     14
                 );
                 Text(
                     24,
                     167,
                     L"\ubb34\uae30 \uac15\ud654 " + std::to_wstring(std::min(1, level.upgrades)) + L" / 1",
-                    Color(.86f, .76f, .52f),
+                    PixelUi::Ink(),
                     14
                 );
                 Text(
                     24,
                     191,
                     L"\ub808\ubca8 " + std::to_wstring(std::min(4, level.level)) + L" / 4",
-                    Color(.70f, .83f, .74f),
+                    PixelUi::Ink(),
                     14
                 );
                 Text(
                     24,
                     215,
                     L"\uc801 \ucc98\uce58 " + std::to_wstring(std::min(LevelOne::KillGoal, level.kills)) + L" / 24",
-                    Color(.80f, .74f, .65f),
+                    PixelUi::Ink(),
                     14
                 );
             }
@@ -667,36 +717,37 @@ public:
         {
             DrawRaidHud(boss);
         }
-        if (level.encounter == 3)
+        if (level.encounter == 3 && !showBossClearBanner)
         {
+            PaperPanel(14, 175, 182, 58);
             Text(
                 24,
                 184,
                 L"\ud568\uaed8 \uc120 \uc774\ub4e4 " + std::to_wstring(level.allies),
-                Color(.61f, .83f, .73f),
+                Color(.20f, .38f, .22f),
                 14
             );
             Text(
                 24,
                 208,
                 L"\ub4f1\uc744 \ub3cc\ub9b0 \uc774\ub4e4 " + std::to_wstring(level.opponents),
-                Color(.87f, .55f, .48f),
+                Color(.53f, .23f, .17f),
                 14
             );
         }
         MiniMap(width - 186, 112);
-        Rect(0, height - 64, width, 64, Color(.05f, .075f, .067f, .96f));
+        PaperPanel(0, height - 64, width, 64);
         Text(
             24,
             height - 49,
             L"\ud53c\ud574\ub7c9 " + std::to_wstring((int)LevelOne::Damage(level)) + L"     \uc0ac\uac70\ub9ac " +
                 std::to_wstring((int)LevelOne::Range(level)),
-            Color(.85f, .83f, .71f),
+            PixelUi::Ink(),
             15
         );
         wchar_t cadence[64] = {};
         swprintf_s(cadence, L"\ubc1c\uc0ac \uac04\uaca9 %.2f\ucd08", LevelOne::Cooldown(level));
-        Text(310, height - 49, cadence, Color(.70f, .81f, .75f), 15);
+        Text(310, height - 49, cadence, PixelUi::Ink(), 15);
         Bar(310, height - 20, 164, 1 - level.shotTimer / LevelOne::Cooldown(level), Color(.69f, .67f, .42f));
         Text(
             522,
@@ -704,37 +755,39 @@ public:
             level.magnetTimer > 0
                 ? L"\ud761\uc778\uc11d " + std::to_wstring((int)std::ceil(level.magnetTimer)) + L"\ucd08"
                 : L"\uc2b5\ub4dd \ubc18\uacbd " + std::to_wstring((int)LevelOne::PickupRadius(level)),
-            Color(.68f, .78f, .89f),
+            PixelUi::Ink(),
             15
         );
         Text(
             width - 214,
             height - 27,
             L"\uacbd\uc791\uc9c0 \uae30\ub85d " + std::to_wstring(level.seed % 100000),
-            Color(.50f, .60f, .54f),
+            PixelUi::Ink(),
             12
         );
         if (level.noticeTimer > 0 && !paused && level.phase == LevelOne::Fighting)
         {
-            Rect((width - 600) * .5f, height - 120, 600, 42, Color(.07f, .12f, .09f, .96f));
-            Text((width - 600) * .5f + 16, height - 110, level.notice, Color(.84f, .90f, .80f), 15);
+            PaperPanel((width - 600) * .5f, height - 120, 600, 42);
+            Text((width - 600) * .5f + 16, height - 110, level.notice, PixelUi::Ink(), 15);
         }
-        if (paused || level.phase != LevelOne::Fighting || level.judgementPending)
+        if (!showBossClearBanner && (paused || level.phase != LevelOne::Fighting || level.judgementPending))
         {
             buttons.clear();
-            Rect(0, 0, width, height, Color(.02f, .04f, .03f, .76f));
+            Rect(0, 0, width, height, PixelUi::Shade());
             float x = (width - 520) * .5f;
             float y = (height - 326) * .5f;
-            Rect(x, y, 520, 326, Color(.08f, .11f, .09f, .99f));
+            PaperPanel(x, y, 520, 326);
+            const bool bossCleared = level.phase == LevelOne::Cleared && level.bossState == 3;
             Text(
                 x + 26,
                 y + 24,
                 level.judgementPending ? L"\uc5d0\ub179\uc758 \ub9c8\uc9c0\ub9c9 \uc9c8\ubb38"
+                : bossCleared                        ? L"\ubcf4\uc2a4 \uaca9\ud30c"
                 : level.phase == LevelOne::Cleared && level.encounter ? L"\ub300\uba74\uc744 \ub9c8\ucce4\ub2e4"
                 : level.phase == LevelOne::Cleared                    ? L"\ub808\ubca8 1 \uc644\ub8cc"
                 : level.phase == LevelOne::Defeated                   ? L"\uc774 \uc0b6\uc774 \ub0a8\uae34 \uac83"
                                                                       : L"\uc7a0\uc2dc \uc228\uc744 \uace0\ub978\ub2e4",
-                Color(.91f, .89f, .78f),
+                PixelUi::Ink(),
                 25
             );
             Text(
@@ -742,12 +795,12 @@ public:
                 y + 74,
                 L"Lv. " + std::to_wstring(level.level) + L"   \u00b7   \ucc98\uce58 " + std::to_wstring(level.kills) +
                     L"   \u00b7   \ubb34\uae30 +" + std::to_wstring(level.weapon),
-                Color(.71f, .81f, .71f),
+                PixelUi::Ink(),
                 16
             );
             Text(
                 x + 26,
-                y + 110,
+                bossCleared ? y + 133 : y + 110,
                 level.judgementPending
                     ? L"\ub0b4\uac00 \uc0ac\ub77c\uc9c0\uba74 \uc8fd\uc74c\uc740 \ub2e4\uc2dc \uc8fd\uc74c\uc774 \ub41c\ub2e4."
                 : level.phase == LevelOne::Defeated && level.encounter == 1 &&
@@ -761,16 +814,20 @@ public:
                 : level.phase == LevelOne::Cleared
                     ? L"\ubcf4\uc0c1\uc744 \ud68c\uc218\ud588\ub2e4. \uc774\uc81c \ub354 \uba3c \uae38\ub85c \ub098\uc544\uac08 \uc218 \uc788\ub2e4."
                     : L"\uacbd\uc791\uc9c0\uc758 \uc2dc\uac04\ub3c4 \uc7a0\uc2dc \uba48\ucd98\ub2e4.",
-                Color(.65f, .73f, .65f),
+                PixelUi::Ink(),
                 15
             );
+            if (bossCleared)
+            {
+                Text(x + 26, y + 107, LevelOne::BossName(level), PixelUi::Ink(), 18);
+            }
             if (level.judgementPending)
             {
                 Text(
                     x + 26,
                     y + 133,
                     L"\ub2e4\uc2dc\ub294 \uadf8 \uc8fd\uc74c\uc5d0\uc11c \ub204\uad70\uac00 \ud0dc\uc5b4\ub098\uc9c0 \uc54a\ub294\ub2e4. \uadf8\ub798\ub3c4?",
-                    Color(.86f, .74f, .62f),
+                    PixelUi::Ink(),
                     14
                 );
             }
@@ -795,7 +852,7 @@ public:
             Button(x + 268, y + 209, 226, 42, L"\uc138\uacc4\ub85c \ub3cc\uc544\uac04\ub2e4", Leave);
             if (level.noticeTimer > 0)
             {
-                Text(x + 26, y + 275, level.notice.substr(0, 30), Color(.78f, .83f, .73f), 13);
+                Text(x + 26, y + 275, level.notice.substr(0, 30), PixelUi::Ink(), 13);
             }
         }
         scene.r.Flush();
@@ -817,21 +874,52 @@ public:
 private:
     std::uint64_t m_Generation = ~std::uint64_t(0);
 
+    void DrawBossClearBanner()
+    {
+        constexpr float bannerWidth = 480;
+        constexpr float bannerY = 108;
+        const float x = (width - bannerWidth) * .5f;
+        const Color titleColor = PixelUi::Accent();
+        const Color detailColor = PixelUi::Muted();
+        PaperPanel(x, bannerY, bannerWidth, 66);
+
+        Text(x + 14, bannerY + 8, std::wstring(LevelOne::BossName(level)) + L" \uaca9\ud30c", titleColor, 18);
+        const int seconds = static_cast<int>(std::ceil(std::max(0.f, level.bossTimer)));
+        Text(
+            x + 14,
+            bannerY + 36,
+            std::wstring(L"\ub2e4\uc74c \ubcf4\uc2a4 \u00b7 ") + LevelOne::BossName(level.encounter + 1) +
+                L" \u00b7 " + std::to_wstring(seconds) + L"\ucd08 \ud6c4 \uc18c\ud658",
+            detailColor,
+            14
+        );
+    }
+
     void DrawBossHud(const LevelOne::Enemy& boss)
     {
         const float bw = std::min(540.f, width - 360);
         const float bx = (width - bw) * .5f;
-        const bool enraged = LevelOne::BossEnraged(boss);
-        const Color stageColor = enraged ? Color(1, .55f, .36f) : Color(.83f, .79f, .70f);
+        const bool enraged = level.phaseTwo;
+        Color stageColor = enraged ? Color(.49f, .18f, .13f) : PixelUi::Muted();
         std::wstring stage = enraged ? L"2\ub2e8\uacc4 \u00b7 \ubd84\ub178" : L"1\ub2e8\uacc4 \u00b7 50% \ubd84\ub178";
         if (boss.windup > 0)
         {
+            const auto pattern = LevelOne::CurrentBossPattern(boss, level.encounter, level.phaseTwo);
             stage += L"   |   ";
-            stage += LevelOne::BossPatternName(LevelOne::CurrentBossPattern(boss, level.encounter));
+            stage += LevelOne::BossPatternName(pattern);
             stage += L" \uc900\ube44 \uc911";
+            if (pattern == LevelOne::BossPattern::Crossfire || pattern == LevelOne::BossPattern::TwinStrike)
+            {
+                stageColor = PixelUi::Accent();
+            }
         }
-        Rect(bx - 14, 108, bw + 28, 76, Color(.09f, .075f, .065f, .95f));
-        Text(bx, 115, LevelOne::BossName(level), Color(.92f, .73f, .56f), 18);
+        PaperPanel(bx - 14, 108, bw + 28, 76);
+        std::wstring name = LevelOne::BossName(level);
+        if (level.encounter >= 1 && level.encounter <= 3)
+        {
+            name = L"\ubcf4\uc2a4 " + std::to_wstring(level.encounter) + L"/3 \u00b7 " + name;
+        }
+        Text(bx, 115, name, PixelUi::Ink(), 18);
         Text(bx, 143, stage, stageColor, 14);
         Bar(bx, 168, bw, boss.health / boss.maxHealth, enraged ? Color(.94f, .33f, .20f) : Color(.74f, .32f, .24f));
         Rect(bx + bw * .5f - 1, 166, 2, 9, Color(.95f, .75f, .56f));
@@ -840,7 +928,7 @@ private:
     void DrawRaidHud(const LevelOne::Enemy* boss)
     {
         const float remaining = std::max(0.f, LevelOne::RaidTimeLimit - level.elapsed);
-        const Color timerColor = remaining <= 15 ? Color(1, .55f, .36f) : Color(.92f, .80f, .60f);
+        const Color timerColor = remaining <= 15 ? Color(.52f, .18f, .12f) : PixelUi::Accent();
         std::wstring objective = L"\uc2b5\uaca9\ub300\ub97c \ub9c9\uc544\ub77c";
         if (level.bossState == 1)
         {
@@ -852,9 +940,9 @@ private:
             objective = boss->spawnTime > 0 ? L"\ubcf4\uc2a4 \ub4f1\uc7a5 \uc911"
                                             : L"\ubcf4\uc2a4\ub97c \uc4f0\ub7ec\ub728\ub824\ub77c";
         }
-        Rect(14, 108, 172, 100, Color(.09f, .075f, .065f, .95f));
-        Text(24, 115, L"\ub9c8\uc744 \ubc29\uc5b4", Color(.91f, .76f, .62f), 18);
-        Text(24, 143, objective, Color(.83f, .79f, .70f), 14);
+        PaperPanel(14, 108, 172, 102);
+        Text(24, 115, L"\ub9c8\uc744 \ubc29\uc5b4", PixelUi::Ink(), 18);
+        Text(24, 143, objective, PixelUi::Ink(), 14);
         Text(
             24,
             168,
@@ -897,20 +985,165 @@ private:
         }
     }
 
+    void DrawBossGroundImpact(const LevelOne::BossGroundImpact& impact)
+    {
+        using LevelOne::BossPattern;
+        constexpr int segments = 40;
+        constexpr double fullTurn = 6.283185307179586;
+        const float reachScale = LevelOne::BossReachScale(level.encounter);
+        const float fade = std::min(1.f, impact.remaining / LevelOne::BossGroundImpactDuration);
+        const Color fill(.94f, .14f, .10f, .6f * fade);
+
+        const auto triangle = [&](Game::Vec a, Game::Vec b, Game::Vec c)
+        {
+            scene.r.Triangle(
+                (float)a.x, (float)a.y, (float)b.x, (float)b.y, (float)c.x, (float)c.y, fill, fill, fill
+            );
+        };
+        const auto radialFill = [&](LevelOne::Point center, float inner, float outer, double start, double arc)
+        {
+            const auto edge = [&](float radius, double angle)
+            {
+                return Project({center.x + std::cos(angle) * radius, center.y + std::sin(angle) * radius});
+            };
+            const auto projectedCenter = Project(center);
+            auto previousInner = inner > 0 ? edge(inner, start) : projectedCenter;
+            auto previousOuter = edge(outer, start);
+            for (int i = 1; i <= segments; ++i)
+            {
+                const double angle = start + arc * i / segments;
+                const auto nextInner = inner > 0 ? edge(inner, angle) : projectedCenter;
+                const auto nextOuter = edge(outer, angle);
+                triangle(previousInner, previousOuter, nextOuter);
+                if (inner > 0)
+                {
+                    triangle(previousInner, nextOuter, nextInner);
+                }
+                previousInner = nextInner;
+                previousOuter = nextOuter;
+            }
+        };
+
+        // The model's aim and twin-center helpers take an Enemy.
+        LevelOne::Enemy source;
+        source.p = impact.p;
+        source.aim = impact.aim;
+        switch (impact.pattern)
+        {
+            case BossPattern::Slam:
+                radialFill(impact.aim, 0, LevelOne::BossSlamRadius * reachScale, 0, fullTurn);
+                return;
+            case BossPattern::TwinStrike:
+                for (int index = 0; index < 2; ++index)
+                {
+                    const auto center = LevelOne::BossTwinCenter(source, index);
+                    radialFill(center, 0, LevelOne::BossTwinRadius * reachScale, 0, fullTurn);
+                }
+                return;
+            case BossPattern::Sweep:
+            {
+                const double heading = LevelOne::BossAimAngle(source);
+                const double halfAngle = LevelOne::BossSweepHalfAngle;
+                radialFill(impact.p, 0, LevelOne::BossSweepRadius * reachScale, heading - halfAngle, 2 * halfAngle);
+                return;
+            }
+            case BossPattern::Quake:
+                radialFill(
+                    impact.p,
+                    LevelOne::BossQuakeInnerRadius * reachScale,
+                    LevelOne::BossQuakeOuterRadius * reachScale,
+                    0,
+                    fullTurn
+                );
+                return;
+            case BossPattern::Crossfire:
+            {
+                const double heading = LevelOne::BossAimAngle(source);
+                const double cosine = std::cos(heading);
+                const double sine = std::sin(heading);
+                const auto corner = [&](double x, double y)
+                {
+                    return Project({impact.p.x + x * cosine - y * sine, impact.p.y + x * sine + y * cosine});
+                };
+                const auto rectangle = [&](double left, double bottom, double right, double top)
+                {
+                    const auto a = corner(left, bottom);
+                    const auto b = corner(right, bottom);
+                    const auto c = corner(right, top);
+                    const auto d = corner(left, top);
+                    triangle(a, b, c);
+                    triangle(a, c, d);
+                };
+                const float length = LevelOne::BossCrossLength * reachScale;
+                const float halfWidth = LevelOne::BossCrossHalfWidth * reachScale;
+                // The two shorter rectangles leave the shared center to the full arm.
+                rectangle(-length, -halfWidth, length, halfWidth);
+                rectangle(-halfWidth, -length, halfWidth, -halfWidth);
+                rectangle(-halfWidth, halfWidth, halfWidth, length);
+                return;
+            }
+            case BossPattern::Volley:
+            case BossPattern::Shockwave:
+                return;
+        }
+    }
+
     void DrawWindup(const LevelOne::Enemy& enemy)
     {
         if (enemy.kind == LevelOne::Boss)
         {
-            const auto pattern = LevelOne::CurrentBossPattern(enemy, level.encounter);
+            const auto pattern = LevelOne::CurrentBossPattern(enemy, level.encounter, level.phaseTwo);
             const float progress = BossWindupProgress(enemy);
+            const float reachScale = LevelOne::BossReachScale(level.encounter);
             const Color outline(.94f, .25f, .17f, .85f);
             const Color charge(1, .54f, .24f, .85f);
+            if (pattern == LevelOne::BossPattern::Crossfire)
+            {
+                const double angle = LevelOne::BossAimAngle(enemy);
+                const double cosAngle = std::cos(angle);
+                const double sinAngle = std::sin(angle);
+                const auto corner = [&](double x, double y)
+                {
+                    return Project({enemy.p.x + x * cosAngle - y * sinAngle, enemy.p.y + x * sinAngle + y * cosAngle});
+                };
+                const auto rectangle = [&](double halfX, double halfY)
+                {
+                    const Game::Vec corners[] =
+                        {corner(-halfX, -halfY), corner(halfX, -halfY), corner(halfX, halfY), corner(-halfX, halfY)};
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        const auto& from = corners[i];
+                        const auto& to = corners[(i + 1) % 4];
+                        scene.r.Line((float)from.x, (float)from.y, (float)to.x, (float)to.y, 2, outline);
+                    }
+                };
+                const float length = LevelOne::BossCrossLength * reachScale;
+                const float halfWidth = LevelOne::BossCrossHalfWidth * reachScale;
+                rectangle(length, halfWidth);
+                rectangle(halfWidth, length);
+                return;
+            }
+            if (pattern == LevelOne::BossPattern::TwinStrike)
+            {
+                const float radius = LevelOne::BossTwinRadius * reachScale;
+                for (int index = 0; index < 2; ++index)
+                {
+                    const auto center = LevelOne::BossTwinCenter(enemy, index);
+                    Ring(center, radius, outline, 2, 32);
+                    if (progress > 0)
+                    {
+                        Ring(center, radius * progress, charge, 2, 32);
+                    }
+                }
+                return;
+            }
             if (pattern == LevelOne::BossPattern::Slam)
             {
-                Ring(enemy.aim, LevelOne::BossSlamRadius, outline, 2);
+                const float radius = LevelOne::BossSlamRadius * reachScale;
+                Ring(enemy.aim, radius, outline, 2);
                 if (progress > 0)
                 {
-                    Ring(enemy.aim, LevelOne::BossSlamRadius * progress, charge, 2);
+                    Ring(enemy.aim, radius * progress, charge, 2);
                 }
                 return;
             }
@@ -921,7 +1154,7 @@ private:
                 const double aim = LevelOne::BossAimAngle(enemy);
                 const double startAngle = aim - LevelOne::BossSweepHalfAngle;
                 const double arcAngle = 2 * LevelOne::BossSweepHalfAngle;
-                const float radius = LevelOne::BossSweepRadius;
+                const float radius = LevelOne::BossSweepRadius * reachScale;
                 const Color fill(.94f, .25f, .17f, .20f);
                 const auto from = Project(enemy.p);
                 const auto edge = [&](double angle)
@@ -960,8 +1193,8 @@ private:
             }
             if (pattern == LevelOne::BossPattern::Quake)
             {
-                const float inner = LevelOne::BossQuakeInnerRadius;
-                const float outer = LevelOne::BossQuakeOuterRadius;
+                const float inner = LevelOne::BossQuakeInnerRadius * reachScale;
+                const float outer = LevelOne::BossQuakeOuterRadius * reachScale;
                 Ring(enemy.p, inner, outline, 2);
                 Ring(enemy.p, outer, outline, 2);
                 if (progress > 0)
@@ -972,11 +1205,11 @@ private:
             }
 
             const auto from = Project(enemy.p);
-            const int count = LevelOne::BossProjectileCount(pattern);
-            const float range = LevelOne::BossProjectileRange(pattern);
+            const int count = LevelOne::BossProjectileCount(pattern, level.encounter);
+            const float range = LevelOne::BossProjectileRange(pattern, level.encounter);
             for (int shot = 0; shot < count; ++shot)
             {
-                const auto direction = LevelOne::BossProjectileDirection(enemy, pattern, shot);
+                const auto direction = LevelOne::BossProjectileDirection(enemy, pattern, shot, level.encounter);
                 const auto end = Project({enemy.p.x + direction.x * range, enemy.p.y + direction.y * range});
                 scene.r.Line((float)from.x, (float)from.y, (float)end.x, (float)end.y, 2, outline);
                 if (progress > 0)
@@ -1040,31 +1273,52 @@ private:
         scene.r.Text(x * scale, y * scale, text, color, std::max(8, (int)(size * scale)));
     }
 
+    void PaperPanel(float x, float y, float w, float h)
+    {
+        PixelUi::Panel([this](float px, float py, float pw, float ph, Color color)
+        {
+            Rect(px, py, pw, ph, color);
+        }, x, y, w, h);
+    }
+
     void Bar(float x, float y, float w, float fill, Color color)
     {
-        Rect(x, y, w, 5, Color(.12f, .16f, .13f));
-        Rect(x, y, w * std::max(0.f, std::min(1.f, fill)), 5, color);
+        PixelUi::Meter([this](float px, float py, float pw, float ph, Color tint)
+        {
+            Rect(px, py, pw, ph, tint);
+        }, x, y - 1, w, 8, fill, color);
+    }
+
+    Color ButtonSurface(float x, float y, float w, float h, PixelUi::Tone tone)
+    {
+        const bool hover = mx >= x && mx < x + w && my >= y && my < y + h;
+        return PixelUi::Button([this](float px, float py, float pw, float ph, Color color)
+        {
+            Rect(px, py, pw, ph, color);
+        }, x, y, w, h, tone, hover);
     }
 
     void Button(float x, float y, float w, float h, const std::wstring& label, Command command)
     {
-        bool hover = mx >= x && mx < x + w && my >= y && my < y + h;
-        Rect(x, y, w, h, hover ? Color(.29f, .36f, .29f) : Color(.18f, .24f, .20f));
-        Text(x + 14, y + 10, label, Color(.88f, .89f, .79f), 16);
+        using PixelUi::Tone;
+        const Tone tone = command == SaveGame ? Tone::Blue : command == Leave ? Tone::Red : Tone::Green;
+        const Color ink = ButtonSurface(x, y, w, h, tone);
+        Text(PixelUi::ButtonLabelX(x, w, label, 16), y + (h - 22) * .5f, label, ink, 16);
         buttons.push_back({x, y, w, h, command});
     }
 
     void PauseButton(float x, float y)
     {
-        Rect(x, y, 32, 30, Color(.19f, .25f, .20f));
-        Rect(x + 9, y + 7, 4, 16, Color(.81f, .85f, .78f));
-        Rect(x + 19, y + 7, 4, 16, Color(.81f, .85f, .78f));
+        const Color ink = ButtonSurface(x, y, 32, 30, PixelUi::Tone::Gold);
+        Rect(x + 9, y + 7, 4, 16, ink);
+        Rect(x + 19, y + 7, 4, 16, ink);
         buttons.push_back({x, y, 32, 30, TogglePause});
     }
 
     void MiniMap(float x, float y)
     {
-        Rect(x - 7, y - 7, 169, 169, Color(.06f, .10f, .08f, .94f));
+        PaperPanel(x - 11, y - 11, 177, 177);
+        Rect(x - 3, y - 3, 161, 161, Color(.23f, .18f, .13f));
         auto mapPoint = [&](double gx, double gy)
         {
             auto p = IsometricView::Project({gx, gy, 0});

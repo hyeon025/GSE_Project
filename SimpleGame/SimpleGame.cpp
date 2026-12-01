@@ -20,6 +20,7 @@ Distributed under the What The Hell License.
 #include "LevelOneView.h"
 #include "WorldMonitor.h"
 #include "AudioEngine.h"
+#include "PixelUi.h"
 
 using namespace Game;
 World g_World;
@@ -70,7 +71,8 @@ constexpr double InteractionRange = 64;
 float g_UiScale = 1;
 std::wstring g_Toast;
 float g_ToastTime = 0;
-Color g_Ink(.90f, .91f, .86f), g_Muted(.65f, .69f, .66f), g_Accent(.79f, .72f, .46f);
+bool g_ToastAtTop = false;
+const Color g_Ink = PixelUi::Ink(), g_Muted = PixelUi::Muted(), g_Accent = PixelUi::Accent();
 
 struct Button
 {
@@ -197,6 +199,11 @@ void Box(float x, float y, float w, float h, Color c)
     g_Renderer->Rect(x * g_UiScale, y * g_UiScale, w * g_UiScale, h * g_UiScale, c);
 }
 
+void PaperPanel(float x, float y, float w, float h)
+{
+    PixelUi::Panel(Box, x, y, w, h);
+}
+
 void Line(float ax, float ay, float bx, float by, float width, Color c)
 {
     g_Renderer->Line(ax * g_UiScale, ay * g_UiScale, bx * g_UiScale, by * g_UiScale, width * g_UiScale, c);
@@ -207,10 +214,11 @@ void Text(float x, float y, const std::wstring& value, Color c, int size = 16)
     g_Renderer->Text(x * g_UiScale, y * g_UiScale, value, c, std::max(8, (int)(size * g_UiScale)));
 }
 
-void Notify(const std::wstring& s)
+void Notify(const std::wstring& s, bool atTop = false)
 {
     g_Toast = s;
     g_ToastTime = 5;
+    g_ToastAtTop = atTop;
     if (InCombat())
     {
         LevelOne::Notice(CurrentLevel(), s);
@@ -368,7 +376,7 @@ void LevelCommand(LevelOneView::Command command)
             }
             if (level.encounter)
             {
-                Story::BeginBattle(g_World, NewLevelSeed());
+                Story::BeginBattle(g_World, NewLevelSeed(), level.encounter);
             }
             else
             {
@@ -1244,24 +1252,42 @@ bool Hover(float x, float y, float w, float h)
 void AddButton(float x, float y, float w, float h, const std::wstring& label, int action, bool enabled = true)
 {
     g_Buttons.push_back({x, y, w, h, action, enabled, label});
-    Box(x,
-        y,
-        w,
-        h,
-        enabled ? (Hover(x, y, w, h) ? Color(.27f, .32f, .30f, .98f) : Color(.19f, .23f, .22f, .96f))
-                : Color(.13f, .16f, .15f, .96f));
-    Line(x, y + h, x + w, y + h, 1, enabled ? Color(.44f, .48f, .42f) : Color(.24f, .27f, .25f));
-    Text(x + 14, y + (h - 22) * .5f, label, enabled ? g_Ink : Color(.43f, .47f, .44f), 15);
+    using PixelUi::Tone;
+    Tone tone = Tone::Gold;
+    switch (action)
+    {
+        case StoryBattle:
+        case StoryAdvance:
+        case Open:
+        case AvatarApply:
+        case HealHerb:
+        case RescueNpc:
+            tone = Tone::Green;
+            break;
+        case SaveNow:
+        case StoryOpen:
+        case AvatarOpen:
+            tone = Tone::Blue;
+            break;
+        case Close:
+        case AvatarCancel:
+        case DeathAccept:
+        case EndDestroy:
+        case AttackNpc:
+            tone = Tone::Red;
+            break;
+    }
+    const Color ink = PixelUi::Button(Box, x, y, w, h, tone, Hover(x, y, w, h), enabled);
+    Text(PixelUi::ButtonLabelX(x, w, label, 15), y + (h - 20) * .5f, label, ink, 15);
 }
 
 void IconButton(float x, float y, int action, const std::wstring& label)
 {
     g_Buttons.push_back({x, y, 40, 40, action, true, label});
-    if (Hover(x, y, 40, 40))
-    {
-        Box(x, y, 40, 40, Color(.27f, .31f, .28f));
-    }
-    Color c = g_Muted;
+    const bool hover = Hover(x, y, 40, 40);
+    const Color c = PixelUi::Button(
+        Box, x, y, 40, 40, action == SaveNow ? PixelUi::Tone::Blue : PixelUi::Tone::Gold, hover
+    );
     if (action == SaveNow)
     {
         Line(x + 11, y + 10, x + 29, y + 10, 1.5f, c);
@@ -1288,23 +1314,22 @@ void IconButton(float x, float y, int action, const std::wstring& label)
         Line(x + 20, y + 32, x + 10, y + 20, 1.5f, c);
         Line(x + 10, y + 20, x + 20, y + 8, 1.5f, c);
     }
-    if (Hover(x, y, 40, 40))
+    if (hover)
     {
-        Box(x - 18, y - 32, 76, 26, Color(.07f, .10f, .09f, .98f));
-        Text(x - 10, y - 30, label, g_Ink, 14);
+        PaperPanel(x - 18, y - 32, 76, 26);
+        Text(x - 10, y - 27, label, g_Ink, 14);
     }
 }
 
 void Bar(float x, float y, float w, float value, Color c)
 {
-    Box(x, y, w, 5, Color(.08f, .11f, .10f));
-    Box(x, y, w * std::max(0.f, std::min(value, 100.f)) / 100, 5, c);
+    PixelUi::Meter(Box, x, y - 2, w, 9, value / 100.f, c);
 }
 
 void Map(const Site* prologueSite)
 {
     float x = UiWidth() - 216, y = 106, size = 192;
-    Box(x, y, size, size, Color(.065f, .09f, .08f, .94f));
+    PaperPanel(x - 8, y - 8, size + 16, size + 42);
     // The mask depends only on the exact map center. Keep every moving frame's
     // samples unchanged, but avoid 2,304 road queries per idle frame.
     static std::array<bool, 48 * 48> roads = {};
@@ -1374,12 +1399,13 @@ void Map(const Site* prologueSite)
         Box(mx - 5, my - 5, 10, 10, Color(.12f, .10f, .05f));
         Box(mx - 3, my - 3, 6, 6, Color(1.f, .82f, .38f));
     }
-    mark(g_World.player.p, g_Ink, 3.5f);
+    const Color mapInk(1.f, .95f, .76f);
+    mark(g_World.player.p, mapInk, 3.5f);
     auto north = IsometricView::Project({0, 1, 0});
     double northLength = std::hypot(north.x, north.y);
     float nx = (float)(north.x / northLength), ny = (float)(north.y / northLength);
-    Line(x + 26, y + 28, x + 26 + nx * 12, y + 28 + ny * 12, 1.5f, g_Ink);
-    Text(x + 22 + nx * 20, y + 20 + ny * 20, L"N", g_Ink, 13);
+    Line(x + 26, y + 28, x + 26 + nx * 12, y + 28 + ny * 12, 1.5f, mapInk);
+    Text(x + 22 + nx * 20, y + 20 + ny * 20, L"N", mapInk, 13);
     Text(
         x,
         y + size + 7,
@@ -1393,7 +1419,7 @@ void Map(const Site* prologueSite)
 void SidePanel()
 {
     float x = UiWidth() - 372, y = 104, w = 348, bottom = UiHeight() - 100;
-    Box(x, y, w, bottom - y, Color(.065f, .09f, .085f, .98f));
+    PaperPanel(x, y, w, bottom - y);
     Text(x + 20, y + 18, g_Panel == 1 ? L"\ub0a8\uaca8\uc9c4 \uae30\ub85d" : L"\uace0\uc720\ub2a5\ub825", g_Ink, 21);
     g_Buttons.push_back({x + w - 44, y + 12, 32, 32, Close, true, L"\ub2eb\uae30"});
     Line(x + w - 34, y + 22, x + w - 22, y + 34, 1.4f, g_Muted);
@@ -1435,7 +1461,7 @@ void SidePanel()
                 g_Buttons.push_back({x + 12, row - 2, w - 24, 26, i == Mind ? SelectMind : SelectMatter, true, L""});
                 if (i == g_Secondary)
                 {
-                    Box(x + 12, row - 2, w - 24, 26, Color(.22f, .29f, .24f));
+                    Box(x + 12, row - 2, w - 24, 26, Color(.65f, .71f, .57f, .65f));
                 }
             }
             Text(x + 20, row, AbilityName((Ability)i), innate ? g_Accent : g_Muted, 16);
@@ -1482,14 +1508,14 @@ void DrawPrologueChecklist(float x, float y, float width)
     for (const auto& goal : Story::PrologueGoals())
     {
         const bool done = (choices & goal.choice) != 0;
-        Box(x, y, width, 38, done ? Color(.12f, .20f, .15f) : Color(.10f, .14f, .13f));
+        Box(x, y, width, 38, done ? Color(.65f, .71f, .57f, .65f) : Color(.73f, .65f, .54f, .64f));
         Text(x + 10, y + 3, goal.title, g_Ink, 14);
         Text(x + 10, y + 20, goal.instruction, g_Muted, 12);
         Text(
             x + width - 58,
             y + 10,
             done ? L"\uc644\ub8cc" : L"\ubbf8\uc644\ub8cc",
-            done ? Color(.67f, .84f, .61f) : g_Muted,
+            done ? Color(.18f, .33f, .15f) : g_Muted,
             13
         );
         y += 41;
@@ -1517,8 +1543,8 @@ void StoryPanel()
     g_Buttons.clear();
     float w = 680, x = (UiWidth() - w) * .5f, y = 104;
     float h = UiHeight() - 200;
-    Box(0, 88, UiWidth(), UiHeight() - 164, Color(.02f, .03f, .025f, .82f));
-    Box(x, y, w, h, Color(.075f, .10f, .095f, .99f));
+    Box(0, 88, UiWidth(), UiHeight() - 164, PixelUi::Shade());
+    PaperPanel(x, y, w, h);
     auto& story = g_World.story;
     Text(x + 24, y + 14, Story::QuestId(story.stage), g_Accent, 13);
     Text(x + 24, y + 38, Story::Title(story.stage), g_Ink, 21);
@@ -1633,10 +1659,10 @@ void AvatarPanel()
     g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
     g_Buttons.clear();
     float w = 900, h = 580, x = (UiWidth() - w) * .5f, y = (UiHeight() - h) * .5f;
-    Box(0, 0, UiWidth(), UiHeight(), Color(.015f, .025f, .025f, .88f));
-    Box(x, y, w, h, Color(.085f, .11f, .105f, .99f));
+    Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
+    PaperPanel(x, y, w, h);
     Text(x + 24, y + 18, L"\ud504\ub85c\ud544 \u00b7 \uc544\ubc14\ud0c0", g_Ink, 21);
-    Line(x + 270, y + 64, x + 270, y + h - 76, 1, Color(.26f, .31f, .28f));
+    Line(x + 270, y + 64, x + 270, y + h - 76, 1, Color(.59f, .42f, .26f));
     Art::DrawRequest preview;
     preview.assets = Art::Assets().PlayerRecipe(g_ProfileDraft.hairShape, g_ProfileDraft.outfit);
     preview.style = g_ProfileDraft.style;
@@ -1668,10 +1694,10 @@ void AvatarPanel()
     auto field = [&](float top, const wchar_t* title, const std::wstring& text, int action, int active, float height)
     {
         Text(cx, top, title, g_Muted, 13);
-        Box(cx, top + 20, cw, height, Color(.045f, .065f, .06f));
+        Box(cx, top + 20, cw, height, Color(.73f, .65f, .54f, .64f));
         if (active == g_ProfileField && g_ProfileSelected)
         {
-            Box(cx + 6, top + 24, cw - 12, height - 8, Color(.20f, .31f, .29f));
+            Box(cx + 6, top + 24, cw - 12, height - 8, Color(.84f, .77f, .66f, .60f));
         }
         Line(
             cx,
@@ -1771,7 +1797,7 @@ void AvatarPanel()
 
 Color AffinityColor(int score)
 {
-    return score < 0 ? Color(.93f, .53f, .49f) : score >= 25 ? Color(.49f, .82f, .67f) : g_Muted;
+    return score < 0 ? Color(.50f, .17f, .14f) : score >= 25 ? Color(.18f, .36f, .21f) : g_Muted;
 }
 
 void AffinityPanel()
@@ -1799,8 +1825,8 @@ void AffinityPanel()
     }
 
     g_Buttons.clear();
-    Box(0, 0, UiWidth(), UiHeight(), Color(.01f, .025f, .02f, .78f));
-    Box(x, y, w, h, Color(.065f, .09f, .085f, .99f));
+    Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
+    PaperPanel(x, y, w, h);
     Line(x, y, x + w, y, 2, g_Accent);
     Text(x + 24, y + 20, L"\ud638\uac10\ub3c4 \uc21c\uc704", g_Ink, 24);
     Text(x + 24, y + 56, L"\uc8fc\ubbfc\uc774 " + g_World.player.profile.name + L"\uc5d0\uac8c \ub290\ub07c\ub294 \ub9c8\uc74c  \u00b7  -100 ~ +100", g_Muted, 14);
@@ -1817,7 +1843,10 @@ void AffinityPanel()
         if (index >= (int)g_AffinityRanking.size()) break;
         const auto& n = g_World.npcs[g_AffinityRanking[index]];
         float ry = y + 158 + row * 48.f;
-        Box(x + 18, ry, 516, 44, n.id == g_AffinitySelected ? Color(.14f, .23f, .20f) : Color(.09f, .13f, .12f));
+        const Color rowTint = n.id == g_AffinitySelected
+            ? Color(.82f, .70f, .53f, .70f)
+            : Color(.73f, .65f, .54f, .64f);
+        Box(x + 18, ry, 516, 44, rowTint);
         Text(x + 28, ry + 10, std::to_wstring(index + 1), g_Accent, 16);
         Text(x + 68, ry + 3, n.Name() + L"  #" + std::to_wstring(n.id), g_Ink, 15);
         Text(x + 68, ry + 24, std::wstring(Society::VillageName(n.life.village)) + L" \u00b7 " + Society::JobName(n.life.job), g_Muted, 11);
@@ -1880,8 +1909,7 @@ constexpr float PrologueCardBottom = 329;
 void DrawQuestCard(float bottom)
 {
     constexpr float top = 104;
-    Box(QuestCardLeft, top, QuestCardWidth, bottom - top, Color(.065f, .093f, .080f, .96f));
-    Line(QuestCardLeft, top, QuestCardLeft + QuestCardWidth, top, 1.5f, g_Accent);
+    PaperPanel(QuestCardLeft, top, QuestCardWidth, bottom - top);
 }
 
 void DrawStoryQuest()
@@ -1923,11 +1951,11 @@ void DrawPrologueGuide(const Site* site)
         const bool active = !completed && goal.choice == tracked;
         if (completed)
         {
-            Box(36, row - 2, QuestCardWidth - 24, 21, Color(.13f, .21f, .15f));
+            Box(36, row - 2, QuestCardWidth - 24, 21, Color(.65f, .71f, .57f, .65f));
         }
         else if (active)
         {
-            Box(36, row - 2, QuestCardWidth - 24, 21, Color(.22f, .19f, .11f));
+            Box(36, row - 2, QuestCardWidth - 24, 21, Color(.82f, .70f, .53f, .70f));
         }
         Text(43, row, goal.title, active ? g_Accent : completed ? g_Ink : g_Muted, 14);
         Text(
@@ -1936,7 +1964,7 @@ void DrawPrologueGuide(const Site* site)
             completed ? L"\uc644\ub8cc"
             : active  ? L"\uc548\ub0b4 \uc911"
                       : L"\ubbf8\uc644\ub8cc",
-            completed ? Color(.71f, .87f, .62f)
+            completed ? Color(.18f, .33f, .15f)
             : active  ? g_Accent
                       : g_Muted,
             13
@@ -2012,13 +2040,15 @@ void RenderUI()
                 prologueSite = &prologueTarget;
             }
             DrawPrologueGuide(prologueSite);
-            Text(24, 337, L"\uc8fc\ubcc0 \ub3d9\ubb3c  F: \uacf5\uaca9", g_Muted, 13);
+            Text(24, 337, L"\uc8fc\ubcc0 \ub3d9\ubb3c  F: \uacf5\uaca9", Color(1.f, .93f, .78f), 13);
         }
         else
         {
             DrawStoryQuest();
         }
-        const float marketY = prologue ? 360.f : 280.f;
+        const float marketY = prologue ? 370.f : 290.f;
+        const float marketBottom = std::min(marketY + 122, h - (g_ToastTime > 0 && !g_ToastAtTop ? 228 : 156));
+        PaperPanel(14, marketY - 8, 360, marketBottom - marketY + 8);
         int village = Society::NearestVillage(p.p);
         const auto& market = g_World.society.villages[village];
         Text(
@@ -2041,15 +2071,19 @@ void RenderUI()
         for (auto it = g_World.society.events.rbegin(); it != g_World.society.events.rend() && row < 3; ++it, ++row)
         {
             const float eventY = marketY + 56 + row * 22.f;
-            if (prologue && eventY + 16 > h - (g_ToastTime > 0 ? 225 : 153))
+            if (eventY + 20 > marketBottom)
             {
                 break;
             }
-            Text(24, eventY, Society::EventText(*it), g_Muted, 13);
+            auto event = Society::EventText(*it);
+            if (event.size() > 25)
+            {
+                event = event.substr(0, 24) + L"\u2026";
+            }
+            Text(24, eventY, event, g_Muted, 13);
         }
     }
-    Box(0, 0, w, 88, Color(.055f, .08f, .075f, .93f));
-    Line(0, 88, w, 88, 1, Color(.34f, .39f, .33f, .7f));
+    PaperPanel(0, 0, w, 88);
     Text(24, 14, p.profile.name, g_Ink, 16);
     Text(24, 46, L"\uc0dd\uba85", g_Muted, 13);
     Bar(66, 55, 162, p.health, Color(.63f, .31f, .28f));
@@ -2057,7 +2091,7 @@ void RenderUI()
     Text(24, 66, L"\uae30\ub825", g_Muted, 12);
     Bar(66, 74, 162, p.stamina, Color(.36f, .57f, .49f));
     Text(300, 46, L"\uc740\ud654 " + std::to_wstring(g_World.society.gold), g_Accent, 16);
-    if (w > 1120)
+    if (w > 1240)
     {
         Text(w * .5f - 70, 18, L"AGE OF ECHOES", g_Ink, 17);
         Text(w * .5f - 44, 49, L"\uacc4\uc2b9\uc758 \ubc95\uce59", g_Muted, 14);
@@ -2076,8 +2110,7 @@ void RenderUI()
     {
         Map(prologueSite);
     }
-    Box(0, h - 76, w, 76, Color(.055f, .08f, .075f, .95f));
-    Line(0, h - 76, w, h - 76, 1, Color(.34f, .39f, .33f));
+    PaperPanel(0, h - 76, w, 76);
     Text(
         24,
         h - 59,
@@ -2120,7 +2153,7 @@ void RenderUI()
         {
             name = name.substr(0, 21) + L"...";
         }
-        Box(cx, h - 153, cw, 60, Color(.065f, .09f, .08f, .96f));
+        PaperPanel(cx, h - 153, cw, 60);
         Text(cx + 16, h - 136, name, g_Ink, 15);
         AddButton(cx + cw - 110, h - 143, 100, 40, L"\uc0b4\ud3b4\ubcf4\uae30", Open);
     }
@@ -2159,11 +2192,11 @@ void RenderUI()
     if (g_Dialog)
     {
         g_Buttons.clear();
-        Box(0, 0, w, h, Color(.01f, .025f, .02f, .64f));
+        Box(0, 0, w, h, PixelUi::Shade());
         auto choices = Choices();
         float dw = 640, dh = std::max(372.f, 184.f + choices.size() * 48.f);
         float x = (w - dw) * .5f, y = (h - dh) * .5f;
-        Box(x, y, dw, dh, Color(.08f, .105f, .10f, .99f));
+        PaperPanel(x, y, dw, dh);
         Line(x, y, x + dw, y, 2, g_Accent);
         Text(x + 26, y + 22, g_DeathConfirm ? L"\uacc4\uc2b9\uc758 \ubc95\uce59" : TargetName(), g_Ink, 22);
         Wrap(x + 26, y + 67, dw - 52, Description(), g_Muted, 16);
@@ -2204,9 +2237,10 @@ void RenderUI()
     }
     if (g_ToastTime > 0 && !g_Dialog && !g_Panel)
     {
-        float tw = std::min(720.f, w - 48);
-        Box((w - tw) * .5f, h - 225, tw, 60, Color(.07f, .105f, .09f, .98f));
-        Wrap((w - tw) * .5f + 18, h - 214, tw - 36, g_Toast, g_Ink, 15);
+        const float tw = std::min(g_ToastAtTop ? 480.f : 720.f, w - 48);
+        const float y = g_ToastAtTop ? 108.f : h - 225;
+        PaperPanel((w - tw) * .5f, y, tw, 60);
+        Wrap((w - tw) * .5f + 18, y + 11, tw - 36, g_Toast, g_Ink, 15);
     }
     g_Renderer->Flush();
 }
@@ -2275,8 +2309,12 @@ void Update(float dt)
             return;
         }
         auto& level = CurrentLevel();
-        g_Scene->UpdateSociety(dt, false);
-        int phase = level.phase;
+        const bool waitingForBoss = LevelOne::HasNextBoss(level);
+        if (!waitingForBoss)
+        {
+            g_Scene->UpdateSociety(dt, false);
+        }
+        const bool wasFighting = level.phase == LevelOne::Fighting;
         int kills = level.kills;
         int souls = level.souls;
         auto previous = level.p;
@@ -2290,9 +2328,18 @@ void Update(float dt)
             level.p.y - previous.y,
             g_Keys[' '] && level.stamina > 2
         );
+        if (waitingForBoss)
+        {
+            if (Story::AdvanceBossChain(g_World, dt))
+            {
+                QueueWorldSave();
+            }
+            return;
+        }
         g_World.player.echo[0] += (level.kills - kills) * 3;
         g_World.player.echo[3] += level.souls - souls;
-        if (phase == LevelOne::Fighting)
+        const bool fightEnded = wasFighting && level.phase != LevelOne::Fighting;
+        if (wasFighting)
         {
             g_World.time += dt;
             g_World.dirty = true;
@@ -2303,7 +2350,6 @@ void Update(float dt)
                             : level.encounter == 3 ? Story::FinalBattle
                                                    : Story::Field;
                 Die(g_World, cause);
-                QueueWorldSave();
             }
             else if (level.phase == LevelOne::Cleared)
             {
@@ -2317,8 +2363,25 @@ void Update(float dt)
                     g_World.player.echo[6] += 12;
                     g_World.Record(FieldCleared);
                 }
-                QueueWorldSave();
             }
+        }
+        const bool returningToVillage = LevelOne::ReturningToVillage(level);
+        if (returningToVillage)
+        {
+            level.active = false;
+            level.bossTimer = 0.f;
+            g_World.player.p = VillageCenter(Society::NearestVillage(g_World.player.p));
+            g_Scene->cameraOverride = false;
+            g_Scene->playerMotion.Stop();
+            g_Panel = 0;
+            std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+            g_Buttons.clear();
+            RefreshTargets();
+            Notify(L"\ubaa8\ub4e0 \ubcf4\uc2a4 \uaca9\ud30c! \ub9c8\uc744\ub85c \ub3cc\uc544\uc654\uc2b5\ub2c8\ub2e4.", true);
+        }
+        if (returningToVillage || fightEnded)
+        {
+            QueueWorldSave();
         }
         return;
     }
@@ -2387,12 +2450,31 @@ void UpdateAudio(float dt, bool encounter)
 {
     GameAudio::Context context;
     context.audible =
-        g_Focused && g_Panel != 4 && !(encounter && (g_LevelView->paused || CurrentLevel().judgementPending));
+        g_Focused && !(encounter && (g_LevelView->paused || CurrentLevel().judgementPending));
     if (encounter)
     {
-        context.scene = (std::uint64_t(CurrentLevel().generation) << 2) | (g_World.storyBattle.active ? 3u : 1u);
-        context.listenerX = CurrentLevel().p.x;
-        context.listenerY = CurrentLevel().p.y;
+        const auto& level = CurrentLevel();
+        context.scene = (std::uint64_t(level.generation) << 2) | (g_World.storyBattle.active ? 3u : 1u);
+        context.listenerX = level.p.x;
+        context.listenerY = level.p.y;
+        switch (LevelOne::ActiveStoryBoss(level))
+        {
+            case 1:
+                context.battleScore = GameAudio::BattleScore::RaidCaptain;
+                break;
+            case 2:
+                context.battleScore = GameAudio::BattleScore::Abelon;
+                break;
+            case 3:
+                context.battleScore = GameAudio::BattleScore::Enoch;
+                break;
+            default:
+                if (LevelOne::StoryBossCleared(level))
+                {
+                    context.battleScore = GameAudio::BattleScore::Interlude;
+                }
+                break;
+        }
     }
     else
     {
@@ -2441,8 +2523,8 @@ void Idle()
     g_LastTick = now;
     g_ToastTime = std::max(0.f, g_ToastTime - dt);
     UpdateWorldSave();
-    const bool encounter = InCombat();
     Update(dt);
+    const bool encounter = InCombat();
     UpdateAffinityFeedback(now);
     UpdateAudio(dt, encounter);
     if (g_Monitor)

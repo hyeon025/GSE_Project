@@ -22,19 +22,33 @@ namespace GameAudio
     namespace
     {
         constexpr unsigned SampleRate = 24000;
-        constexpr unsigned EffectVoices = 20;
+        constexpr unsigned EffectVoices = 21;
         constexpr unsigned AmbientLoops = 3;
         constexpr unsigned VillageMusic = AmbientLoops;
         constexpr unsigned WildernessMusic = VillageMusic + 1;
         constexpr unsigned BattleMusic = WildernessMusic + 1;
-        constexpr unsigned LoopVoices = BattleMusic + 1;
+        constexpr unsigned RaidCaptainMusic = BattleMusic + 1;
+        constexpr unsigned AbelonMusic = RaidCaptainMusic + 1;
+        constexpr unsigned EnochMusic = AbelonMusic + 1;
+        constexpr unsigned LoopVoices = EnochMusic + 1;
         constexpr unsigned PlayerVoice = EffectVoices - 1;
         constexpr unsigned AffinityVoice = PlayerVoice - 1;
+        constexpr unsigned BossVoice = AffinityVoice - 1;
         constexpr unsigned AffinityClip = 6;
-        constexpr unsigned EffectClips = AffinityClip + 1;
+        constexpr unsigned BossAreaImpactClip = AffinityClip + 1;
+        constexpr unsigned BossProjectileAttackClip = BossAreaImpactClip + 1;
+        constexpr unsigned EffectClips = BossProjectileAttackClip + 1;
         constexpr unsigned EighthNote = SampleRate / 4;
         constexpr double Pi = 3.14159265358979323846;
         constexpr double Reach = 650.0;
+        constexpr double BossReach = 1100.0;
+        constexpr float BattleTrackGain = .50f;
+        constexpr float BossTrackGain = .62f;
+
+        bool IsBossEffect(unsigned clip)
+        {
+            return clip == BossAreaImpactClip || clip == BossProjectileAttackClip;
+        }
 
         float Unit(float value)
         {
@@ -94,10 +108,88 @@ namespace GameAudio
                              0.08 * std::sin(2.76 * phase) * std::exp(-40.0 * t));
         }
 
+        Pcm MakeBossAreaImpact(double duration)
+        {
+            struct Reflection
+            {
+                std::size_t delay;
+                double gain;
+            };
+            constexpr Reflection reflections[] = {
+                {SampleRate * 29 / 1000, 0.19},
+                {SampleRate * 67 / 1000, 0.11},
+                {SampleRate * 121 / 1000, 0.07},
+            };
+            const auto samples = static_cast<std::size_t>(duration * SampleRate);
+            std::vector<double> mix(samples);
+            std::vector<double> room(samples);
+            Noise noise;
+            double crackHigh = 0.0;
+            double crackLow = 0.0;
+            double groundNoise = 0.0;
+            double hammerPhase = 0.0;
+            double rollPhase = 0.0;
+            double reflection = 0.0;
+            double peak = 0.0;
+            for (std::size_t i = 0; i < samples; ++i)
+            {
+                const double t = static_cast<double>(i) / SampleRate;
+                const double n = noise.Next();
+                crackHigh += 0.68 * (n - crackHigh);
+                crackLow += 0.24 * (n - crackLow);
+                groundNoise += 0.055 * (n - groundNoise);
+
+                // The lightning crack falls away within 10 ms, ahead of the ground resonance.
+                const double crackDecay = (std::max)(0.0, 1.0 - t / 0.010);
+                const double crack = crackDecay * crackDecay *
+                    (0.72 * (crackHigh - crackLow) + 0.25 * std::sin(2.0 * Pi * 1840.0 * t) +
+                     0.16 * std::sin(2.0 * Pi * 3510.0 * t));
+
+                hammerPhase += 2.0 * Pi * (51.0 + 86.0 * std::exp(-43.0 * t)) / SampleRate;
+                const double hammer = 0.69 * std::sin(hammerPhase) * std::exp(-12.0 * t) +
+                    0.29 * std::sin(2.0 * Pi * 168.0 * t) * std::exp(-18.0 * t) +
+                    0.21 * std::sin(2.0 * Pi * 276.0 * t) * std::exp(-30.0 * t);
+
+                rollPhase += 2.0 * Pi * (38.0 + 26.0 * std::exp(-9.0 * t)) / SampleRate;
+                const double rollEnvelope = (1.0 - std::exp(-42.0 * t)) * std::exp(-6.7 * t) *
+                    (0.72 + 0.28 * std::sin(2.0 * Pi * 12.0 * t));
+                const double roll = rollEnvelope * (0.26 * std::sin(rollPhase) +
+                    0.15 * std::sin(2.05 * rollPhase) + 0.35 * groundNoise);
+
+                const double attack = (std::min)(1.0, t / 0.0004);
+                const double ground = attack * (hammer + roll);
+                reflection += 0.12 * (ground + attack * 0.30 * crack - reflection);
+                room[i] = reflection;
+                double value = ground + attack * crack;
+                for (const Reflection& tap : reflections)
+                {
+                    if (i >= tap.delay)
+                    {
+                        value += tap.gain * room[i - tap.delay];
+                    }
+                }
+
+                const double tail = (std::min)(1.0, (duration - t) / 0.045);
+                mix[i] = value * tail;
+                peak = (std::max)(peak, std::abs(mix[i]));
+            }
+
+            constexpr double peakCeiling = 0.80;
+            const double gain = peakCeiling / (std::max)(peakCeiling, peak);
+            Pcm pcm(samples);
+            std::transform(mix.begin(), mix.end(), pcm.begin(), [gain](double sample) { return Sample(gain * sample); });
+            pcm.back() = 0;
+            return pcm;
+        }
+
         Pcm MakeEffect(unsigned kind)
         {
-            const double durations[EffectClips] = {0.16, 0.26, 0.44, 0.35, 1.65, 0.34, 0.38};
+            const double durations[EffectClips] = {0.16, 0.26, 0.44, 0.35, 1.65, 0.34, 0.38, 0.52, 0.29};
             const double duration = durations[kind];
+            if (kind == BossAreaImpactClip)
+            {
+                return MakeBossAreaImpact(duration);
+            }
             Pcm pcm(static_cast<std::size_t>(duration * SampleRate));
             Noise noise;
             double low = 0.0;
@@ -148,6 +240,13 @@ namespace GameAudio
                     case AffinityClip:
                         // E5 to A5, with a short overlap and a softer first strike.
                         value = 0.48 * Bell(t, 659.255, 16.0) + 0.63 * Bell(t - 0.095, 880.0, 12.0);
+                        break;
+                    case BossProjectileAttackClip:
+                        // A hard descending launch accent over a short bass and air tail.
+                        phase += 2.0 * Pi * (190.0 + 550.0 * std::exp(-41.0 * t)) / SampleRate;
+                        value = (0.41 * std::sin(phase) + 0.15 * std::sin(2.03 * phase)) * std::exp(-22.0 * t) +
+                                0.19 * std::sin(2.0 * Pi * 148.0 * t) * std::exp(-14.0 * t) +
+                                0.18 * (n - low) * std::exp(-25.0 * t);
                         break;
                 }
                 pcm[i] = Sample(value * attack * tail);
@@ -427,6 +526,283 @@ namespace GameAudio
             }
             return ToPcm(mix);
         }
+
+        double LowStrings(double phase, double t)
+        {
+            const double bow = 0.90 + 0.10 * std::sin(2.0 * Pi * 3.2 * t);
+            phase += 0.10 * std::sin(2.0 * Pi * 4.7 * t);
+            return bow * (0.53 * std::sin(phase) + 0.24 * std::sin(2.0 * phase) +
+                          0.14 * std::sin(3.0 * phase) + 0.09 * std::sin(5.0 * phase));
+        }
+
+        double ShortStrings(double phase, double t)
+        {
+            const double scrape = std::exp(-24.0 * t);
+            return std::exp(-4.4 * t) * (0.55 * std::sin(phase) + 0.25 * std::sin(2.0 * phase) +
+                                         0.13 * std::sin(3.0 * phase)) +
+                   0.07 * scrape * std::sin(7.0 * phase);
+        }
+
+        double FeltPiano(double phase, double t)
+        {
+            // Soft felt leaves the detuned strings ringing after a muted strike.
+            const double body = 0.61 * std::sin(phase) + 0.25 * std::sin(1.0024 * phase);
+            const double hammer = 0.11 * std::sin(2.003 * phase) + 0.03 * std::sin(3.012 * phase);
+            return body * std::exp(-2.8 * t) + hammer * std::exp(-22.0 * t);
+        }
+
+        double Brass(double phase, double t)
+        {
+            const double bloom = 1.0 - std::exp(-7.0 * t);
+            phase += 0.075 * bloom * std::sin(2.0 * Pi * 4.1 * t);
+            return 0.59 * std::sin(phase) + 0.24 * std::sin(2.0 * phase) +
+                   bloom * (0.12 * std::sin(3.0 * phase) + 0.04 * std::sin(4.0 * phase) +
+                            0.01 * std::sin(6.0 * phase));
+        }
+
+        double ConcertDrum(double phase, double t)
+        {
+            phase += 5.3 * (1.0 - std::exp(-38.0 * t));
+            return 0.67 * std::sin(phase) * std::exp(-5.4 * t) +
+                   0.20 * std::sin(1.67 * phase) * std::exp(-10.0 * t) +
+                   0.13 * std::sin(3.23 * phase) * std::exp(-22.0 * t);
+        }
+
+        Pcm MakeBossMusicPcm(std::vector<float>& mix)
+        {
+            struct Reflection
+            {
+                std::size_t delay;
+                float gain;
+            };
+            constexpr Reflection reflections[] = {
+                {SampleRate * 29 / 1000, 0.067f}, {SampleRate * 53 / 1000, 0.059f},
+                {SampleRate * 89 / 1000, 0.050f}, {SampleRate * 137 / 1000, 0.042f},
+                {SampleRate * 211 / 1000, 0.033f}, {SampleRate * 313 / 1000, 0.024f},
+                {SampleRate * 461 / 1000, 0.016f},
+            };
+            std::vector<float> damped(mix.size());
+            float filtered = 0.0f;
+            // Prime the room filter from the end so reflections carry across the loop seam.
+            for (std::size_t i = mix.size() - SampleRate / 100; i < mix.size(); ++i)
+            {
+                filtered += 0.18f * (mix[i] - filtered);
+            }
+            for (std::size_t i = 0; i < mix.size(); ++i)
+            {
+                filtered += 0.18f * (mix[i] - filtered);
+                damped[i] = filtered;
+            }
+            for (const Reflection& reflection : reflections)
+            {
+                const std::size_t wrap = mix.size() - reflection.delay;
+                for (std::size_t i = 0; i < reflection.delay; ++i)
+                {
+                    mix[i] += reflection.gain * damped[wrap + i];
+                }
+                for (std::size_t i = reflection.delay; i < mix.size(); ++i)
+                {
+                    mix[i] += reflection.gain * damped[i - reflection.delay];
+                }
+            }
+            float peak = 0.0f;
+            for (float sample : mix)
+            {
+                peak = (std::max)(peak, std::abs(sample));
+            }
+            constexpr float peakCeiling = 0.70f;
+            const float gain = peakCeiling / (std::max)(peakCeiling, peak);
+            Pcm pcm(mix.size());
+            std::transform(mix.begin(), mix.end(), pcm.begin(), [gain](float sample) { return Sample(gain * sample); });
+            return pcm;
+        }
+
+        struct BossBar
+        {
+            int bass;
+            int colorInterval;
+            int piano[3];
+        };
+
+        struct BossRhythm
+        {
+            unsigned slots;
+            unsigned bassAccents[3];
+            unsigned pianoEntries[3];
+            unsigned stringEntries[3];
+        };
+
+        template <std::size_t Bars>
+        Pcm MakeBossMusic(unsigned bpm, const BossRhythm& rhythm, int pedalPitch, const BossBar (&score)[Bars])
+        {
+            constexpr std::size_t samplesPerMinute = SampleRate * 60;
+            const std::size_t slotSamples = (samplesPerMinute + bpm) / (2 * bpm);
+            const std::size_t barSamples = rhythm.slots * slotSamples;
+            std::vector<float> mix(Bars * barSamples);
+            Noise noise;
+
+            for (std::size_t i = 0; i < Bars; ++i)
+            {
+                const BossBar& bar = score[i];
+                const std::size_t start = i * barSamples;
+                const bool turnaround = i + 1 == Bars;
+                const bool build = i >= 4 && !turnaround;
+                const bool rise = i >= 7 && !turnaround;
+                const bool climax = i >= Bars - 4 && !turnaround;
+
+                for (unsigned accent = 0; accent < 3; ++accent)
+                {
+                    const unsigned slot = rhythm.bassAccents[accent];
+                    const unsigned next = accent == 2 ? rhythm.slots : rhythm.bassAccents[accent + 1];
+                    if (!turnaround || accent < 2)
+                    {
+                        const int pitch = accent == 2 ? bar.bass + 12 : bar.bass;
+                        MixNote(mix, start + slot * slotSamples, (next - slot) * slotSamples * 4 / 5,
+                                pitch, accent == 0 ? 0.24 : 0.16, 0.024, 0.085, LowStrings);
+                    }
+
+                    const unsigned pianoSlot = rhythm.pianoEntries[accent];
+                    if (bar.piano[accent] != 0)
+                    {
+                        const unsigned length = (std::min)(3u, rhythm.slots - pianoSlot);
+                        MixNote(mix, start + pianoSlot * slotSamples, length * slotSamples,
+                                bar.piano[accent] - 12, accent == 0 ? 0.15 : 0.11, 0.007, 0.14, FeltPiano);
+                    }
+
+                    if (build && (rise || accent < 2))
+                    {
+                        const unsigned stringSlot = rhythm.stringEntries[accent];
+                        const int interval = accent == 1 ? bar.colorInterval : 0;
+                        MixNote(mix, start + stringSlot * slotSamples, slotSamples / 2,
+                                bar.bass + 12 + interval, accent == 1 ? 0.15 : 0.11,
+                                0.011, 0.045, ShortStrings);
+                    }
+
+                    const bool drumHit = (accent == 0 && (rise || (build && i % 2 == 0))) ||
+                                         (climax && accent != 0);
+                    if (drumHit)
+                    {
+                        const unsigned length = (std::min)(2u, rhythm.slots - slot);
+                        double membrane = 0.0;
+                        const auto drum = [&noise, &membrane](double phase, double t)
+                        {
+                            membrane += 0.16 * (noise.Next() - membrane);
+                            return ConcertDrum(phase, t) + 0.30 * membrane * std::exp(-15.0 * t);
+                        };
+                        MixNote(mix, start + slot * slotSamples, length * slotSamples,
+                                30 + 3 * static_cast<int>(accent), accent == 0 ? 0.33 : 0.23, 0.005, 0.11, drum);
+                    }
+                }
+
+                if (i >= 2 && !turnaround)
+                {
+                    // Hold each boss's dissonance against the changing bass line.
+                    MixNote(mix, start, barSamples, pedalPitch, build ? 0.10 : 0.065, 0.27, 0.25, LowStrings);
+                }
+                if (rise)
+                {
+                    MixNote(mix, start, barSamples, bar.bass, 0.19, 0.26, 0.24, Brass);
+                }
+                if (climax)
+                {
+                    const std::size_t answer = rhythm.bassAccents[1] * slotSamples;
+                    MixNote(mix, start, barSamples, bar.bass + 12, 0.15, 0.16, 0.23, Brass);
+                    MixNote(mix, start + answer, barSamples - answer, bar.bass + 12 + bar.colorInterval,
+                            0.12, 0.19, 0.21, Brass);
+                }
+            }
+            return MakeBossMusicPcm(mix);
+        }
+
+        Pcm MakeRaidCaptainMusic()
+        {
+            // 4/4 march. A D-flat piano jab over C returns above heavier, staggered downbeats.
+            constexpr BossRhythm rhythm = {8, {0, 4, 6}, {1, 4, 7}, {2, 3, 6}};
+            constexpr BossBar score[] = {
+                {36,  1, {72, 73,  0}},
+                {36,  3, {72, 67, 73}},
+                {37,  6, {73, 67,  0}},
+                {31,  6, {70, 73, 71}},
+
+                {36,  1, {72, 73, 67}},
+                {36,  3, {75, 73, 72}},
+                {32,  7, {68, 75, 73}},
+                {37,  6, {73, 79, 76}},
+
+                {36,  3, {84, 79, 85}},
+                {32,  7, {80, 75, 73}},
+                {37,  6, {85, 79, 76}},
+                {31,  6, {73, 71,  0}},
+            };
+            return MakeBossMusic(84, rhythm, 49, score); // D-flat pedal
+        }
+
+        Pcm MakeAbelonMusic()
+        {
+            // 3/4 lament. An exposed A to B-flat sigh widens into falling piano phrases and brass.
+            constexpr BossRhythm rhythm = {6, {0, 2, 4}, {0, 3, 5}, {1, 3, 4}};
+            constexpr BossBar score[] = {
+                {33,  1, {69, 70,  0}},
+                {33,  3, {76, 72,  0}},
+                {29,  7, {77, 76, 69}},
+                {28,  4, {71, 68,  0}},
+
+                {33,  1, {81, 82, 76}},
+                {34,  6, {77, 76, 70}},
+                {29,  7, {81, 77, 72}},
+                {28,  4, {76, 71, 68}},
+
+                {33,  3, {84, 83, 76}},
+                {31,  3, {82, 79, 74}},
+                {29,  7, {81, 77, 76}},
+                {34,  6, {82, 76, 73}},
+
+                {33,  3, {88, 84, 81}},
+                {29,  7, {89, 88, 84}},
+                {34,  6, {82, 76, 73}},
+                {28,  4, {71, 68,  0}},
+            };
+            return MakeBossMusic(80, rhythm, 46, score); // B-flat pedal
+        }
+
+        Pcm MakeEnochMusic()
+        {
+            // 7/8 in 3+2+2. The clipped F to B piano figure becomes a descending tritone sequence.
+            constexpr BossRhythm rhythm = {7, {0, 3, 5}, {1, 2, 5}, {2, 4, 6}};
+            constexpr BossBar score[] = {
+                {29,  6, {65, 71,  0}},
+                {29,  6, {65, 71, 64}},
+                {30,  6, {66, 72,  0}},
+                {29,  1, {65, 66, 60}},
+
+                {29,  6, {65, 71, 77}},
+                {35,  6, {71, 77, 70}},
+                {30,  6, {66, 72, 78}},
+                {28,  1, {64, 65, 71}},
+
+                {29,  6, {77, 83, 76}},
+                {32,  6, {80, 86, 77}},
+
+                {30,  6, {84, 78, 72}},
+                {35,  6, {83, 77, 71}},
+                {29,  6, {82, 76, 70}},
+                {28,  1, {64, 65,  0}},
+            };
+            return MakeBossMusic(88, rhythm, 47, score); // B tritone pedal
+        }
+
+        unsigned BattleTrack(BattleScore score)
+        {
+            switch (score)
+            {
+                case BattleScore::RaidCaptain: return RaidCaptainMusic;
+                case BattleScore::Abelon: return AbelonMusic;
+                case BattleScore::Enoch: return EnochMusic;
+                case BattleScore::Interlude: return LoopVoices;
+                case BattleScore::Regular: return BattleMusic;
+            }
+            return BattleMusic;
+        }
     }
 
     struct Engine::Impl
@@ -454,9 +830,11 @@ namespace GameAudio
             IXAudio2SourceVoice* source = nullptr;
             bool busy = false;
             bool spatial = false;
+            bool bossEffect = false;
             double x = 0;
             double y = 0;
             float gain = 0;
+            double reach = Reach;
         };
 
         IXAudio2* backend = nullptr;
@@ -467,9 +845,12 @@ namespace GameAudio
         std::array<Pcm, LoopVoices> beds;
         std::array<float, LoopVoices> levels = {};
         std::array<float, EffectClips> cooldown = {};
+        std::array<bool, 2> bossCueReported = {};
         Context context;
         Noise random;
         float activityTimer = 7.0f;
+        float bossDuckTime = 0.f;
+        unsigned selectedBossTrack = LoopVoices;
         bool comOwned = false;
         bool callbackRegistered = false;
         bool cached = false;
@@ -532,6 +913,7 @@ namespace GameAudio
             // Independent of dt: minimization calls Update(0, audible=false).
             Check(master->SetVolume(0.0f), "MasteringVoice::SetVolume(silence)");
             StopEffects();
+            bossDuckTime = 0.f;
             for (unsigned i = 0; i < LoopVoices; ++i)
             {
                 levels[i] = 0.0f;
@@ -542,6 +924,7 @@ namespace GameAudio
         void Shutdown()
         {
             initialized = false;
+            selectedBossTrack = LoopVoices;
             if (backend)
             {
                 backend->StopEngine();
@@ -589,6 +972,16 @@ namespace GameAudio
             }
             levels.fill(0.0f);
             cooldown.fill(0.0f);
+        }
+
+        bool StartLoop(unsigned index)
+        {
+            XAUDIO2_BUFFER buffer = {};
+            buffer.AudioBytes = static_cast<UINT32>(beds[index].size() * sizeof(std::int16_t));
+            buffer.pAudioData = reinterpret_cast<const BYTE*>(beds[index].data());
+            buffer.LoopCount = XAUDIO2_LOOP_INFINITE;
+            return Check(loops[index]->SubmitSourceBuffer(&buffer), "LoopVoice::SubmitSourceBuffer") &&
+                   Check(loops[index]->Start(0), "LoopVoice::Start");
         }
 
         bool Initialize()
@@ -639,6 +1032,9 @@ namespace GameAudio
                     beds[VillageMusic] = MakeVillageMusic();
                     beds[WildernessMusic] = MakeWildernessMusic();
                     beds[BattleMusic] = MakeBattleMusic();
+                    beds[RaidCaptainMusic] = MakeRaidCaptainMusic();
+                    beds[AbelonMusic] = MakeAbelonMusic();
+                    beds[EnochMusic] = MakeEnochMusic();
                     cached = true;
                 }
             }
@@ -671,14 +1067,9 @@ namespace GameAudio
                     Shutdown();
                     return false;
                 }
-                XAUDIO2_BUFFER buffer = {};
-                buffer.AudioBytes = static_cast<UINT32>(beds[i].size() * sizeof(std::int16_t));
-                buffer.pAudioData = reinterpret_cast<const BYTE*>(beds[i].data());
-                buffer.LoopCount = XAUDIO2_LOOP_INFINITE;
                 if (!Check(loops[i]->SetVolume(0.0f), "LoopVoice::SetVolume(initial)") ||
                     !Check(loops[i]->SetOutputMatrix(master, 1, 2, center), "LoopVoice::SetOutputMatrix") ||
-                    !Check(loops[i]->SubmitSourceBuffer(&buffer), "LoopVoice::SubmitSourceBuffer") ||
-                    !Check(loops[i]->Start(0), "LoopVoice::Start"))
+                    (i < RaidCaptainMusic && !StartLoop(i)))
                 {
                     Shutdown();
                     return false;
@@ -693,9 +1084,9 @@ namespace GameAudio
             }
             std::fprintf(
                 stdout,
-                "[Audio] Windows SDK XAudio2 native; 24kHz mono PCM -> stereo master; %u effect voices (%u reserved for player hit and affinity) + %u loops; procedural cache ready.\n",
+                "[Audio] Windows SDK XAudio2 native; 24kHz mono PCM -> stereo master; %u effect voices (%u reserved for player hit, affinity and boss attacks) + %u loops; procedural cache ready.\n",
                 EffectVoices,
-                2u,
+                3u,
                 LoopVoices
             );
             return true;
@@ -731,10 +1122,14 @@ namespace GameAudio
                 {
                     return StopVoice(voice);
                 }
-                const float remaining = Unit(static_cast<float>(1.0 - distance / Reach));
+                const float remaining = Unit(static_cast<float>(1.0 - distance / voice.reach));
                 attenuation = remaining * remaining;
+                if (voice.bossEffect)
+                {
+                    attenuation = .58f + .42f * attenuation;
+                }
                 const double screenX = dx * IsometricView::AxisX - dy * IsometricView::AxisY;
-                pan = static_cast<float>((std::max)(-1.0, (std::min)(1.0, screenX / (Reach * 0.85))));
+                pan = static_cast<float>((std::max)(-1.0, (std::min)(1.0, screenX / (voice.reach * 0.85))));
             }
             const double angle = (pan + 1.0) * Pi * 0.25;
             const float matrix[2] = {static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle))};
@@ -742,7 +1137,8 @@ namespace GameAudio
                    Check(voice.source->SetVolume(voice.gain * attenuation), "SourceVoice::SetVolume");
         }
 
-        bool StartEffect(unsigned clip, bool player, bool spatial, double x, double y, float gain)
+        bool StartEffect(unsigned clip, bool player, bool spatial, double x, double y, float gain,
+                         double reach = Reach)
         {
             Reclaim();
             if (failed)
@@ -758,7 +1154,11 @@ namespace GameAudio
             {
                 selected = &voices[AffinityVoice];
             }
-            for (unsigned i = 0; !selected && i < AffinityVoice; ++i)
+            if (IsBossEffect(clip) && !voices[BossVoice].busy)
+            {
+                selected = &voices[BossVoice];
+            }
+            for (unsigned i = 0; !selected && i < BossVoice; ++i)
             {
                 if (!voices[i].busy)
                 {
@@ -771,9 +1171,11 @@ namespace GameAudio
             }
             Voice& voice = *selected;
             voice.spatial = spatial;
+            voice.bossEffect = IsBossEffect(clip);
             voice.x = x;
             voice.y = y;
             voice.gain = gain;
+            voice.reach = reach;
             XAUDIO2_BUFFER buffer = {};
             buffer.Flags = XAUDIO2_END_OF_STREAM;
             buffer.AudioBytes = static_cast<UINT32>(effects[clip].size() * sizeof(std::int16_t));
@@ -788,9 +1190,29 @@ namespace GameAudio
             return true;
         }
 
+        float BossMusicDuckGain() const
+        {
+            return 1.f - .20f * Unit(bossDuckTime / .29f);
+        }
+
+        void DuckForBossEffect()
+        {
+            bossDuckTime = .38f;
+            const float duck = BossMusicDuckGain();
+            for (unsigned i = BattleMusic; i < LoopVoices; ++i)
+            {
+                if (levels[i] > 0)
+                {
+                    const float gain = i == BattleMusic ? BattleTrackGain : BossTrackGain;
+                    Check(loops[i]->SetVolume(levels[i] * gain * duck), "LoopVoice::SetVolume(boss effect)");
+                }
+            }
+        }
+
         void Update(float dt, const Context& next)
         {
             const bool sceneChanged = context.scene != next.scene;
+            const float previousDuck = BossMusicDuckGain();
             context = next;
             context.village = Unit(next.village);
             context.danger = Unit(next.danger);
@@ -802,6 +1224,8 @@ namespace GameAudio
             if (sceneChanged)
             {
                 StopEffects();
+                bossDuckTime = 0.f;
+                selectedBossTrack = LoopVoices;
                 cooldown.fill(0.0f);
                 activityTimer = 7.0f;
                 if (!Healthy())
@@ -810,6 +1234,7 @@ namespace GameAudio
                 }
             }
             const float elapsed = std::isfinite(dt) ? (std::max)(0.0f, (std::min)(dt, 30.0f)) : 0.0f;
+            bossDuckTime = (std::max)(0.f, bossDuckTime - elapsed);
             for (float& remaining : cooldown)
             {
                 remaining = (std::max)(0.0f, remaining - elapsed);
@@ -832,6 +1257,24 @@ namespace GameAudio
             const float village = context.village;
             const float danger = context.danger;
             const bool battle = context.scene != 0;
+            const unsigned battleTrack = battle ? BattleTrack(context.battleScore) : LoopVoices;
+            if (battleTrack != selectedBossTrack)
+            {
+                selectedBossTrack = battleTrack;
+                if (battleTrack >= RaidCaptainMusic && battleTrack < LoopVoices)
+                {
+                    auto* voice = loops[battleTrack];
+                    levels[battleTrack] = 0.f;
+                    if (!Check(voice->SetVolume(0.f), "LoopVoice::SetVolume(boss intro)") ||
+                        !Check(voice->Stop(0), "LoopVoice::Stop(boss intro)") ||
+                        !Check(voice->FlushSourceBuffers(), "LoopVoice::FlushSourceBuffers(boss intro)") ||
+                        !StartLoop(battleTrack))
+                    {
+                        Healthy();
+                        return;
+                    }
+                }
+            }
 
             const struct
             {
@@ -842,16 +1285,35 @@ namespace GameAudio
                 {village * danger, 0.125f},
                 {battle ? 0.0f : village, 0.48f},
                 {battle ? 0.0f : 1.0f - village, 0.46f},
-                {battle ? 1.0f : 0.0f, 0.50f}
+                {battleTrack == BattleMusic ? 1.0f : 0.0f, BattleTrackGain},
+                {battleTrack == RaidCaptainMusic ? 1.0f : 0.0f, BossTrackGain},
+                {battleTrack == AbelonMusic ? 1.0f : 0.0f, BossTrackGain},
+                {battleTrack == EnochMusic ? 1.0f : 0.0f, BossTrackGain}
             };
 
             const float ambientStep = elapsed / 2.0f;
-            // A long frame still leaves time for the music transition to be audible.
             const float musicStep = (std::min)(elapsed, 0.1f) / 1.6f;
+            const float fastMusicStep = (std::min)(elapsed, 0.05f) / 0.25f;
+            const bool fadingIntoBossOrInterlude = battle && battleTrack != BattleMusic;
+            const float duck = BossMusicDuckGain();
             for (unsigned i = 0; i < LoopVoices; ++i)
             {
-                levels[i] = Approach(levels[i], mix[i].level, i < AmbientLoops ? ambientStep : musicStep);
-                Check(loops[i]->SetVolume(levels[i] * mix[i].gain), "LoopVoice::SetVolume(fade)");
+                float step = musicStep;
+                if (i < AmbientLoops)
+                {
+                    step = ambientStep;
+                }
+                else if (i >= RaidCaptainMusic || (i == BattleMusic && fadingIntoBossOrInterlude))
+                {
+                    step = fastMusicStep;
+                }
+                const float level = Approach(levels[i], mix[i].level, step);
+                if (level != levels[i] || (i >= BattleMusic && level > 0.f && duck != previousDuck))
+                {
+                    levels[i] = level;
+                    const float gain = mix[i].gain * (i >= BattleMusic ? duck : 1.f);
+                    Check(loops[i]->SetVolume(level * gain), "LoopVoice::SetVolume(fade)");
+                }
             }
             activityTimer -= elapsed;
             if (activityTimer <= 0.0f)
@@ -888,6 +1350,7 @@ namespace GameAudio
                 unsigned clip;
                 float gain;
                 float delay;
+                double reach = Reach;
             };
             Effect effect;
             switch (cue)
@@ -907,6 +1370,12 @@ namespace GameAudio
                 case Cue::AffinityGain:
                     effect = {AffinityClip, 0.83f, 0.22f};
                     break;
+                case Cue::BossAreaImpact:
+                    effect = {BossAreaImpactClip, 0.95f, 0.0f, BossReach};
+                    break;
+                case Cue::BossProjectileAttack:
+                    effect = {BossProjectileAttackClip, 0.82f, 0.0f, BossReach};
+                    break;
                 default:
                     return;
             }
@@ -916,7 +1385,7 @@ namespace GameAudio
             {
                 if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(context.listenerX) ||
                     !std::isfinite(context.listenerY) ||
-                    std::hypot(x - context.listenerX, y - context.listenerY) >= Reach)
+                    std::hypot(x - context.listenerX, y - context.listenerY) >= effect.reach)
                 {
                     return;
                 }
@@ -925,9 +1394,20 @@ namespace GameAudio
             {
                 return;
             }
-            if (StartEffect(effect.clip, player, !centered, x, y, effect.gain))
+            if (StartEffect(effect.clip, player, !centered, x, y, effect.gain, effect.reach))
             {
                 cooldown[effect.clip] = effect.delay;
+                if (IsBossEffect(effect.clip))
+                {
+                    DuckForBossEffect();
+                    auto& reported = bossCueReported[effect.clip - BossAreaImpactClip];
+                    if (!reported)
+                    {
+                        std::fprintf(stdout, "[Audio] First boss %s queued.\n",
+                                     effect.clip == BossAreaImpactClip ? "impact" : "projectile attack");
+                        reported = true;
+                    }
+                }
             }
             Healthy();
         }

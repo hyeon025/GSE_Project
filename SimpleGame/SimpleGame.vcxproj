@@ -173,6 +173,7 @@
     <ClInclude Include="GameStory.h" />
     <ClInclude Include="LevelOne.h" />
     <ClInclude Include="LevelOneView.h" />
+    <ClInclude Include="PixelUi.h" />
     <ClInclude Include="GameScene.h" />
     <ClInclude Include="Renderer.h" />
     <ClInclude Include="CharacterMotion.h" />
@@ -307,6 +308,14 @@
       <GameShaders Include="$(ProjectDir)Shaders\*.vs;$(ProjectDir)Shaders\*.fs" />
     </ItemGroup>
     <Copy SourceFiles="@(GameShaders)" DestinationFolder="$(OutDir)Shaders" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyWorldMonitor" AfterTargets="Build">
+    <ItemGroup>
+      <MonitorTools Include="$(ProjectDir)..\tools\Start-Monitor.ps1;$(ProjectDir)..\tools\monitor_server.py" />
+      <MonitorAssets Include="$(ProjectDir)..\monitor\index.html;$(ProjectDir)..\monitor\dashboard.js;$(ProjectDir)..\monitor\styles.css" />
+    </ItemGroup>
+    <Copy SourceFiles="@(MonitorTools)" DestinationFolder="$(OutDir)tools" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(MonitorAssets)" DestinationFolder="$(OutDir)monitor" SkipUnchangedFiles="true" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

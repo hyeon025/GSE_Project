@@ -296,6 +296,165 @@ void CheckArenaBossPatterns()
     assert(!LevelOne::BossAreaHits(attacker, LevelOne::BossPattern::Quake, {0, LevelOne::BossQuakeOuterRadius + 1}));
 }
 
+void CheckBossPhaseTwo()
+{
+    using namespace LevelOne;
+    Session arena;
+    arena.p = {200, 0};
+    arena.shotTimer = 1;
+    SpawnEnemy(arena, Boss, {});
+    auto& boss = arena.enemies.front();
+    boss.spawnTime = 0;
+    boss.windup = .20f;
+    boss.health = boss.maxHealth * .5f;
+
+    Update(arena, .1f, {}, false);
+    assert(!arena.phaseTwo && CurrentBossPattern(boss, arena.encounter, arena.phaseTwo) == BossPattern::Slam);
+    Update(arena, .15f, {}, false);
+    assert(!arena.phaseTwo && boss.windup <= 0);
+    Update(arena, .01f, {}, false);
+    assert(arena.phaseTwo && CurrentBossPattern(boss, arena.encounter, arena.phaseTwo) == BossPattern::TwinStrike);
+    assert(boss.health == boss.maxHealth * .5f);
+
+    boss.aim = {200, 0};
+    assert(BossAreaHits(boss, BossPattern::TwinStrike, BossTwinCenter(boss, 0)));
+    assert(BossAreaHits(boss, BossPattern::TwinStrike, BossTwinCenter(boss, 1)));
+    assert(!BossAreaHits(boss, BossPattern::TwinStrike, {200, BossTwinRadius + 1}));
+
+    boss.attack = 2;
+    boss.p = {};
+    assert(CurrentBossPattern(boss, 0, true) == BossPattern::Crossfire);
+    assert(CurrentBossPattern(boss, 3, true) == BossPattern::Slam);
+    assert(BossAreaHits(boss, BossPattern::Crossfire, {100, 0}));
+    assert(BossAreaHits(boss, BossPattern::Crossfire, {0, -100}));
+    assert(!BossAreaHits(boss, BossPattern::Crossfire, {100, 100}));
+    assert(!BossAreaHits(boss, BossPattern::Crossfire, {BossCrossLength + 1, 0}));
+
+    arena.bossState = 2;
+    boss.windup = .8f;
+    std::stringstream save;
+    Write(save, arena, true);
+    Session restored;
+    assert(Read(save, restored, true));
+    assert(restored.phaseTwo && restored.enemies.front().windup > 0);
+    assert(
+        CurrentBossPattern(restored.enemies.front(), restored.encounter, restored.phaseTwo) == BossPattern::Crossfire
+    );
+}
+
+void CheckBossRanks()
+{
+    using namespace LevelOne;
+    Enemy boss;
+    boss.kind = Boss;
+    boss.aim = {100, 0};
+    float previousSlamDamage = 0;
+    int previousProjectiles = 0;
+    float previousRange = 0;
+    for (int encounter : {1, 2, 3})
+    {
+        Session arena;
+        arena.encounter = encounter;
+        arena.p = boss.aim;
+        ExecuteBossPattern(arena, boss);
+        const float damage = MaxHealth(arena) - arena.health;
+        assert(damage > previousSlamDamage);
+        previousSlamDamage = damage;
+
+        const int count = BossProjectileCount(BossPattern::Shockwave, encounter);
+        const float range = BossProjectileRange(BossPattern::Shockwave, encounter);
+        assert(count > previousProjectiles && range > previousRange);
+        previousProjectiles = count;
+        previousRange = range;
+    }
+
+    const Point nearEdge(BossSweepRadius + 5, 0);
+    assert(!BossAreaHits(boss, BossPattern::Sweep, nearEdge, 1));
+    assert(BossAreaHits(boss, BossPattern::Sweep, nearEdge, 2));
+    assert(BossAreaHits(boss, BossPattern::Sweep, nearEdge, 3));
+}
+
+void CheckBossGroundImpact()
+{
+    using namespace LevelOne;
+    Session arena;
+    arena.p = {500, 0};
+    Enemy boss;
+    boss.kind = Boss;
+    boss.p = {10, 12};
+    boss.aim = {90, 40};
+
+    for (const int attack : {0, 4, 6, 8, 10})
+    {
+        arena.phaseTwo = attack >= 8;
+        boss.attack = attack;
+        ExecuteBossPattern(arena, boss);
+        const auto& impact = arena.bossGroundImpact;
+        assert(impact.remaining == BossGroundImpactDuration);
+        assert(impact.pattern == CurrentBossPattern(boss, arena.encounter, arena.phaseTwo));
+        assert(Distance(impact.p, boss.p) == 0 && Distance(impact.aim, boss.aim) == 0);
+        assert(arena.health == MaxHealth(arena));
+        Update(arena, BossGroundImpactDuration + .01f, {}, false);
+        assert(arena.bossGroundImpact.remaining == 0);
+    }
+
+    for (const int attack : {1, 3})
+    {
+        boss.attack = attack;
+        arena.projectiles.clear();
+        ExecuteBossPattern(arena, boss);
+        assert(!arena.projectiles.empty() && arena.bossGroundImpact.remaining == 0);
+    }
+}
+
+void CheckBossChain()
+{
+    using namespace LevelOne;
+    Game::World world;
+    Story::BeginBattle(world, 123);
+    auto& arena = world.storyBattle;
+    arena.p = {48, 0};
+    arena.weapon = 4;
+    const auto map = arena.blocked;
+    const auto generation = arena.generation;
+    Enemy defeated;
+    defeated.kind = Boss;
+    assert(ActiveStoryBoss(arena) == 0 && !StoryBossCleared(arena));
+
+    for (int encounter : {1, 2})
+    {
+        assert(arena.encounter == encounter);
+        Kill(arena, defeated);
+        arena.enemies.clear();
+        CollectDrops(arena, 0, true);
+        assert(HasNextBoss(arena) && arena.bossTimer == NextBossDelay);
+        assert(StoryBossCleared(arena) && ActiveStoryBoss(arena) == 0);
+        const auto before = arena.p;
+        const float stamina = arena.stamina;
+        Update(arena, .1f, {1, 0}, true);
+        assert(arena.p.x > before.x && arena.p.y == before.y && arena.stamina < stamina);
+        assert(arena.phase == Cleared && arena.projectiles.empty() && arena.bossTimer == NextBossDelay);
+        assert(!Story::AdvanceBossChain(world, 1));
+        assert(arena.encounter == encounter);
+        const int weapon = arena.weapon;
+        const auto position = arena.p;
+        assert(Story::AdvanceBossChain(world, NextBossDelay));
+        assert(arena.encounter == encounter + 1 && arena.phase == Fighting);
+        assert(arena.bossState == 2 && arena.enemies.size() == 1 && arena.enemies.front().kind == Boss);
+        assert(ActiveStoryBoss(arena) == encounter + 1 && !StoryBossCleared(arena));
+        assert(arena.blocked == map && arena.generation == generation && Distance(arena.p, position) == 0);
+        assert(arena.weapon == weapon);
+        assert(world.story.stage == Story::Prologue);
+    }
+    assert(arena.judgementSeen);
+    Kill(arena, defeated);
+    assert(arena.phase == Cleared && !HasNextBoss(arena) && !Story::AdvanceBossChain(world, NextBossDelay));
+    assert(StoryBossCleared(arena) && ActiveStoryBoss(arena) == 0);
+    assert(ReturningToVillage(arena) && arena.bossTimer == 0.f);
+    arena.active = false;
+    assert(!ReturningToVillage(arena));
+}
+
 void CheckEndings()
 {
     Game::World world;
@@ -347,5 +506,9 @@ int main()
     CheckPrologueGuidance();
     CheckSuccessionAndStory();
     CheckArenaBossPatterns();
+    CheckBossPhaseTwo();
+    CheckBossRanks();
+    CheckBossGroundImpact();
+    CheckBossChain();
     CheckEndings();
 }

@@ -25,6 +25,25 @@ int main()
     LevelOne::Hurt(encounter, LevelOne::MaxHealth(encounter), false); // Scripted timeout.
     assert(Pending(Space::Encounter).count == 0);
 
+    LevelOne::Session bossArena;
+    bossArena.p = {300, 0};
+    LevelOne::Enemy boss;
+    boss.kind = LevelOne::Boss;
+    boss.p = {20, 10};
+    boss.aim = {100, 40};
+    LevelOne::ExecuteBossPattern(bossArena, boss);
+    auto& bossAudio = Pending(Space::Encounter);
+    assert(bossAudio.count == 1 && bossAudio.events[0].cue == Cue::BossAreaImpact);
+    assert(bossAudio.events[0].x == boss.aim.x && bossAudio.events[0].y == boss.aim.y);
+    assert(bossArena.health == LevelOne::MaxHealth(bossArena)); // A missed area still makes an impact sound.
+    ClearEvents();
+    boss.attack = 1;
+    LevelOne::ExecuteBossPattern(bossArena, boss);
+    assert(bossArena.projectiles.size() == 5);
+    assert(bossAudio.count == 1 && bossAudio.events[0].cue == Cue::BossProjectileAttack);
+    assert(bossAudio.events[0].x == boss.p.x && bossAudio.events[0].y == boss.p.y);
+    ClearEvents();
+
     Game::World world;
     world.player.p = {0, 0};
     Game::Animal animal;

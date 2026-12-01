@@ -15,6 +15,48 @@ namespace
         )std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
             .count();
     }
+
+    void StartDashboard(const std::wstring& snapshot)
+    {
+        wchar_t executable[32768] = {};
+        wchar_t system[MAX_PATH] = {};
+        const auto executableLength = GetModuleFileNameW(nullptr, executable, _countof(executable));
+        const auto systemLength = GetSystemDirectoryW(system, _countof(system));
+        if (!executableLength || executableLength >= _countof(executable) ||
+            !systemLength || systemLength >= _countof(system))
+        {
+            std::cerr << "[Monitor] Cannot locate dashboard launcher.\n";
+            return;
+        }
+
+        const std::wstring executablePath(executable, executableLength);
+        const auto directory = executablePath.substr(0, executablePath.find_last_of(L'\\') + 1);
+        const auto launcher = directory + L"tools\\Start-Monitor.ps1";
+        const auto powershell = std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+        const auto attributes = GetFileAttributesW(launcher.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            std::cerr << "[Monitor] Dashboard launcher missing beside game executable.\n";
+            return;
+        }
+
+        std::wstring command = L"\"" + powershell + L"\" -NoProfile -NonInteractive -File \"" +
+            launcher + L"\" -Background -Automatic -Snapshot \"" + snapshot + L"\"";
+        STARTUPINFOW startup = {};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process = {};
+        if (!CreateProcessW(powershell.c_str(), &command[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                            nullptr, directory.c_str(), &startup, &process))
+        {
+            std::cerr << "[Monitor] Dashboard launch failed (Windows error " << GetLastError() << ").\n";
+            return;
+        }
+
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        std::cout << "[Monitor] Starting dashboard at http://127.0.0.1:8765/\n"
+                  << "[Monitor] Actual URL and startup details: %LOCALAPPDATA%\\GSE_Project\\Monitor\\startup.log\n";
+    }
 }
 
 struct WorldMonitor::PendingSnapshot
@@ -51,6 +93,16 @@ WorldMonitor::WorldMonitor()
     {
         m_Path.clear();
         std::cerr << "[Monitor] Worker unavailable: " << error.what() << '\n';
+        return;
+    }
+
+    try
+    {
+        StartDashboard(m_Path);
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "[Monitor] Dashboard launch failed: " << error.what() << '\n';
     }
 }
 

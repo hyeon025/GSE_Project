@@ -2,7 +2,8 @@ param(
     [ValidateRange(1024, 65535)][int]$Port = 8765,
     [string]$Snapshot = (Join-Path $env:LOCALAPPDATA 'GSE_Project/Monitor/snapshot.json'),
     [string]$PythonPath,
-    [switch]$Background
+    [switch]$Background,
+    [switch]$Automatic
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,19 +11,49 @@ $server = Join-Path $PSScriptRoot 'monitor_server.py'
 $root = Split-Path $PSScriptRoot -Parent
 $snapshotPath = [IO.Path]::GetFullPath($Snapshot)
 $lastPort = [Math]::Min(65535, $Port + 20)
+$logs = Split-Path $snapshotPath -Parent
 
-# Reuse only this project's bridge and source; never terminate an occupied port.
+if ($Automatic) {
+    # Game instances that share a snapshot also share one startup attempt at a time.
+    $mutex = [Threading.Mutex]::new($false, 'Local\GSE.WorldMonitor.Startup')
+    $locked = $false
+    $transcribing = $false
+    try {
+        try { $locked = $mutex.WaitOne([TimeSpan]::FromSeconds(60)) }
+        catch [Threading.AbandonedMutexException] { $locked = $true }
+        if (-not $locked) { throw 'Timed out waiting for the monitor launcher.' }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        Start-Transcript -LiteralPath (Join-Path $logs 'startup.log') | Out-Null
+        $transcribing = $true
+        & $PSCommandPath -Port $Port -Snapshot $snapshotPath -PythonPath $PythonPath -Background
+    } catch {
+        Write-Host "Monitor startup failed: $($_.Exception.Message)"
+        throw
+    } finally {
+        if ($transcribing) { Stop-Transcript | Out-Null }
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+    return
+}
+
+# Prefer a running bridge for this snapshot, including one launched from the build output.
+$listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners())
 for ($candidate = $Port; $candidate -le $lastPort; $candidate++) {
+    if ($candidate -notin $listeners.Port) { continue }
     $url = "http://127.0.0.1:$candidate"
     try {
         $health = Invoke-RestMethod "$url/api/health" -TimeoutSec 2
         if ($health.bridge.service -eq 'gse-world-monitor' -and
-            $health.bridge.projectRoot -eq $root -and $health.bridge.snapshotPath -eq $snapshotPath) {
+            $health.bridge.snapshotPath -eq $snapshotPath) {
             Write-Output "Monitor already running: $url/"
             Write-Output "Source status: $($health.status)"
             return
         }
     } catch { }
+}
+
+for ($candidate = $Port; $candidate -le $lastPort; $candidate++) {
     $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $candidate)
     try {
         $probe.Start()
@@ -73,7 +104,6 @@ if (-not $Background) {
     return
 }
 
-$logs = Join-Path $env:LOCALAPPDATA 'GSE_Project/Monitor'
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
 $stdout = Join-Path $logs "server-$Port.log"
 $stderr = Join-Path $logs "server-$Port.error.log"

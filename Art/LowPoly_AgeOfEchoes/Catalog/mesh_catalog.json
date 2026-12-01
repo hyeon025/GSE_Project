@@ -1813,6 +1813,144 @@
         "MAT_AOE_Building_RoofLight"
       ],
       "building_revision": 2
+    },
+    {
+      "asset_id": "BOSS_RaidCaptain",
+      "kind": "boss",
+      "slot": "Boss",
+      "index": 1,
+      "label_ko": "습격대장",
+      "vertices": 10476,
+      "triangles": 4844,
+      "bounds_m": [
+        [
+          -1.29234,
+          -0.7355,
+          0.0
+        ],
+        [
+          0.7813,
+          0.35,
+          2.353
+        ]
+      ],
+      "materials": [
+        "MAT_BOSS_Hair1",
+        "MAT_BOSS_Strap",
+        "MAT_BOSS_Brass",
+        "MAT_BOSS_Boot",
+        "MAT_BOSS_Sole",
+        "MAT_BOSS_Brown",
+        "MAT_BOSS_Shade_Skin",
+        "MAT_BOSS_Hide",
+        "MAT_BOSS_Skin1",
+        "MAT_BOSS_Iris",
+        "MAT_BOSS_Glint",
+        "MAT_BOSS_Hair1_Hi",
+        "MAT_BOSS_Iron",
+        "MAT_BOSS_Iron_Edge",
+        "MAT_BOSS_Leather",
+        "MAT_BOSS_Iron_Hi",
+        "MAT_BOSS_Iron_Dark",
+        "MAT_BOSS_Russet",
+        "MAT_BOSS_Mouth",
+        "MAT_BOSS_Russet_Hi"
+      ],
+      "glb_file": "Prototypes/BossLineup/BOSS_RaidCaptain.glb"
+    },
+    {
+      "asset_id": "BOSS_Abelon",
+      "kind": "boss",
+      "slot": "Boss",
+      "index": 2,
+      "label_ko": "붉은 성자 아벨론",
+      "vertices": 11352,
+      "triangles": 5244,
+      "bounds_m": [
+        [
+          -1.199,
+          -0.38808,
+          0.0
+        ],
+        [
+          0.824,
+          0.46529,
+          2.946
+        ]
+      ],
+      "materials": [
+        "MAT_BOSS_Iron_Dark",
+        "MAT_BOSS_Iron",
+        "MAT_BOSS_Iron_Hi",
+        "MAT_BOSS_Hair2",
+        "MAT_BOSS_Strap",
+        "MAT_BOSS_Brass",
+        "MAT_BOSS_Boot",
+        "MAT_BOSS_Sole",
+        "MAT_BOSS_Brown",
+        "MAT_BOSS_Muted_Red",
+        "MAT_BOSS_Red_Shade",
+        "MAT_BOSS_Shade_Skin",
+        "MAT_BOSS_Dark_Brass",
+        "MAT_BOSS_Gold",
+        "MAT_BOSS_Skin2",
+        "MAT_BOSS_Iris",
+        "MAT_BOSS_Glint",
+        "MAT_BOSS_Crimson",
+        "MAT_BOSS_Bright_Red",
+        "MAT_BOSS_Mouth",
+        "MAT_BOSS_Ruby",
+        "MAT_BOSS_Ruby_Bright",
+        "MAT_BOSS_Hair2_Hi",
+        "MAT_BOSS_Charcoal"
+      ],
+      "glb_file": "Prototypes/BossLineup/BOSS_Abelon.glb"
+    },
+    {
+      "asset_id": "BOSS_Enoch",
+      "kind": "boss",
+      "slot": "Boss",
+      "index": 3,
+      "label_ko": "최초의 계승자 에녹",
+      "vertices": 10390,
+      "triangles": 4884,
+      "bounds_m": [
+        [
+          -0.81655,
+          -0.51508,
+          0.0
+        ],
+        [
+          0.81655,
+          0.364,
+          3.66876
+        ]
+      ],
+      "materials": [
+        "MAT_BOSS_Iron_Dark",
+        "MAT_BOSS_Stone_Edge",
+        "MAT_BOSS_Charcoal_Mid",
+        "MAT_BOSS_Sole",
+        "MAT_BOSS_Ivory",
+        "MAT_BOSS_Stone_Mark",
+        "MAT_BOSS_Brown",
+        "MAT_BOSS_Amber",
+        "MAT_BOSS_Amber_Light",
+        "MAT_BOSS_Dark_Brass",
+        "MAT_BOSS_Slate_Shadow",
+        "MAT_BOSS_Slate",
+        "MAT_BOSS_Slate_Light",
+        "MAT_BOSS_Ivory_Light",
+        "MAT_BOSS_Iris",
+        "MAT_BOSS_Glint",
+        "MAT_BOSS_Skin3",
+        "MAT_BOSS_Iron",
+        "MAT_BOSS_Stone",
+        "MAT_BOSS_Charcoal",
+        "MAT_BOSS_Mouth",
+        "MAT_BOSS_Charcoal_Light"
+      ],
+      "glb_file": "Prototypes/BossLineup/BOSS_Enoch.glb"
     }
   ]
 }

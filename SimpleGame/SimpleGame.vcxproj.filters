@@ -113,6 +113,9 @@
     <ClInclude Include="GameScene.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="PixelUi.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="stdafx.cpp">

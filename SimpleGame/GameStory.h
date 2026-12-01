@@ -466,9 +466,29 @@ namespace Story
         }
     }
 
-    inline void BeginBattle(Game::World& w, unsigned seed)
+    inline void SpawnStoryBoss(Game::World& w, LevelOne::Point position)
     {
-        int mode = AvailableBattle(w);
+        auto& battle = w.storyBattle;
+        const int mode = battle.encounter;
+        battle.allies = battle.opponents = 0;
+        battle.bossState = 2;
+        LevelOne::SpawnEnemy(battle, LevelOne::Boss, position);
+        auto& boss = battle.enemies.back();
+        boss.health = boss.maxHealth = std::min(
+            9500.f,
+            std::max(mode == 2 ? 900.f : 1400.f, LevelOne::Damage(battle) * (mode == 2 ? 35 : 60))
+        );
+        if (mode == 3)
+        {
+            battle.allies = std::min(8, Count(w, 4));
+            battle.opponents = std::min(8, Count(w, 5));
+        }
+    }
+
+    inline void BeginBattle(Game::World& w, unsigned seed, int mode = 0)
+    {
+        const int storyMode = AvailableBattle(w);
+        mode = mode ? mode : storyMode;
         if (!mode)
         {
             return;
@@ -489,22 +509,8 @@ namespace Story
             battle.drops.clear();
             if (mode >= 2)
             {
-                battle.bossState = 2;
-                LevelOne::SpawnEnemy(
-                    battle,
-                    LevelOne::Boss,
-                    LevelOne::CenterOf(LevelOne::Center, LevelOne::Center + 9)
-                );
-                auto& boss = battle.enemies.back();
-                boss.health = boss.maxHealth = std::min(
-                    9500.f,
-                    std::max(mode == 2 ? 900.f : 1400.f, LevelOne::Damage(battle) * (mode == 2 ? 35 : 60))
-                );
-                if (mode == 3)
-                {
-                    battle.allies = std::min(8, Count(w, 4));
-                    battle.opponents = std::min(8, Count(w, 5));
-                }
+                SpawnStoryBoss(w, LevelOne::CenterOf(LevelOne::Center, LevelOne::Center + 9));
+                battle.judgementSeen = mode == 3 && storyMode != 3;
             }
             else
             {
@@ -515,13 +521,67 @@ namespace Story
         }
         battle.active = true;
         w.levelOne.active = false;
-        if (mode == 3)
+        if (mode == 3 && storyMode == 3)
         {
             w.story.stage = Enoch;
         }
         LevelOne::Notice(battle, LevelOne::AreaName(battle));
         PrepareMemories(w);
         w.dirty = true;
+    }
+
+    inline bool AdvanceBossChain(Game::World& w, float dt)
+    {
+        auto& battle = w.storyBattle;
+        if (!LevelOne::HasNextBoss(battle))
+        {
+            return false;
+        }
+        battle.bossTimer = std::max(0.f, battle.bossTimer - dt);
+        if (battle.bossTimer > 0)
+        {
+            return false;
+        }
+
+        ++battle.encounter;
+        battle.phase = LevelOne::Fighting;
+        battle.phaseTwo = false;
+        battle.stamina = 100.f;
+        battle.spawnTimer = 5.f;
+        battle.shotTimer = .5f;
+        battle.invulnerable = .75f;
+        battle.targetId = -1;
+        battle.judgementPending = false;
+        // The arena sequence does not unlock the story's final judgement.
+        battle.judgementSeen = battle.encounter == 3 && w.story.stage != Enoch;
+        battle.supportTimer = 0;
+        battle.enemies.clear();
+        battle.projectiles.clear();
+        battle.effects.clear();
+
+        constexpr int center = LevelOne::Center;
+        const LevelOne::Point entrances[] = {
+            LevelOne::CenterOf(center, center + 9),
+            LevelOne::CenterOf(center, center - 9),
+            LevelOne::CenterOf(center + 9, center),
+            LevelOne::CenterOf(center - 9, center)
+        };
+        LevelOne::Point spawn = entrances[0];
+        double closest = 0;
+        for (const auto entrance : entrances)
+        {
+            const double distance = LevelOne::Distance(battle.p, entrance);
+            if (distance >= 145 && (closest == 0 || distance < closest))
+            {
+                spawn = entrance;
+                closest = distance;
+            }
+        }
+        SpawnStoryBoss(w, spawn);
+        PrepareMemories(w);
+        LevelOne::Notice(battle, std::wstring(LevelOne::BossName(battle)) + L"\uc774 \ub4f1\uc7a5\ud569\ub2c8\ub2e4.");
+        w.dirty = true;
+        return true;
     }
 
     inline void FinishBattle(Game::World& w)

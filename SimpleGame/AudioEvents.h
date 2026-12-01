@@ -11,7 +11,9 @@ namespace GameAudio
         MonsterHit,
         PlayerHurt,
         ResidentHurt,
-        AffinityGain
+        AffinityGain,
+        BossAreaImpact,
+        BossProjectileAttack
     };
 
     enum class Space

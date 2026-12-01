@@ -6,6 +6,8 @@
 
 namespace GameAudio
 {
+    enum class BattleScore { Regular, RaidCaptain, Abelon, Enoch, Interlude };
+
     struct Context
     {
         double listenerX = 0;
@@ -15,6 +17,7 @@ namespace GameAudio
         float activity = 0;
         bool audible = true;
         std::uint64_t scene = 0;
+        BattleScore battleScore = BattleScore::Regular;
     };
 
     // Initialize, Update, Play, ToggleMute and Shutdown belong to the game thread.
