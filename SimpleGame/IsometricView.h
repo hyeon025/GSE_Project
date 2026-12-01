@@ -42,6 +42,14 @@ namespace IsometricView
         return {halfSize.x * AxisX + halfSize.y * AxisY, (halfSize.x * AxisY + halfSize.y * AxisX) * GroundDepth};
     }
 
+    // For a screen column crossing the footprint, find the front edge at that column.
+    inline double GroundFrontEdge(double screenX, Point halfSize)
+    {
+        const auto base = GroundFromScreen({screenX, 0});
+        const auto ray = GroundFromScreen({0, 1});
+        return std::min((base.x + halfSize.x) / -ray.x, (base.y + halfSize.y) / -ray.y);
+    }
+
     inline float SmoothUnit(double value)
     {
         float t = static_cast<float>(std::max(0.0, std::min(1.0, value)));

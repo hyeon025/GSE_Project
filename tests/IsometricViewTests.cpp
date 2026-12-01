@@ -59,6 +59,14 @@ int main()
             }
         }
     }
+    const Point house{33, 28};
+    const auto door = Project({0, -38, 0});
+    assert(GroundFrontEdge(door.x, house) < door.y && door.y < GroundHalfExtents(house).y);
+    for (Point wall : {Point{10, -house.y}, Point{-house.x, 10}})
+    {
+        const auto screen = Project({wall.x, wall.y, 0});
+        assert(std::abs(GroundFrontEdge(screen.x, house) - screen.y) < .00001);
+    }
     assert(OccluderOpacity({0, 60}, 56, 130, 31) < .3f);
     assert(OccluderOpacity({100, 60}, 56, 130, 31) == 1);
     assert(OccluderOpacity({0, -40}, 56, 130, 31) == 1);

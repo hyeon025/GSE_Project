@@ -364,6 +364,8 @@ public:
             npc.visible = true;
             npc.modelIndex = i;
             npc.Synchronize();
+            const auto pose = npc.LocalTransform();
+            npc.depthOffset = ResidentBuildingDepthOffset(Project({pose.x, pose.y}));
             npc.streamed = true;
         }
         return player;
@@ -449,6 +451,7 @@ public:
 
     void SyncVillages(ActorId scenery)
     {
+        m_BuildingFootprints.clear();
         for (int village = 0; village < Society::VillageCount; ++village)
         {
             auto center = Game::VillageCenter(village);
@@ -531,23 +534,26 @@ public:
                         }
                     }
                 );
-                house.depthOffset = IsometricView::GroundHalfExtents({Game::BuildingHalfWidth, Game::BuildingHalfDepth}).y * zoom;
+                house.depthOffset = RegisterBuildingFootprint(screen, {Game::BuildingHalfWidth, Game::BuildingHalfDepth});
             }
             for (int building = 0; building < 3; ++building)
             {
+                const auto position = Game::VillageBuilding(village, building);
                 auto& actor = Place(
                     graph,
                     {BuildingNode, village, building},
                     scenery,
-                    Game::VillageBuilding(village, building),
+                    position,
                     building,
                     [this](int b)
                     {
                         DrawVillageBuilding(b);
                     }
                 );
-                actor.depthOffset = IsometricView::GroundHalfExtents({building == 2 ? 25 : Game::BuildingHalfWidth,
-                                                                    building == 2 ? 23 : Game::BuildingHalfDepth}).y * zoom;
+                actor.depthOffset = RegisterBuildingFootprint(
+                    Project(position),
+                    {building == 2 ? 25 : Game::BuildingHalfWidth, building == 2 ? 23 : Game::BuildingHalfDepth}
+                );
             }
             for (int type = 0; type < 2; ++type)
             {
@@ -1075,6 +1081,7 @@ public:
         {
             r.Terrain((float)world.player.p.x, (float)world.player.p.y, zoom);
         };
+        SyncVillages(scenery);
         SyncCharacters();
         Place(graph,{PlayerRangeNode},root,world.player.p,WorldCombat::Range(world),
             [this](float radius)
@@ -1130,7 +1137,6 @@ public:
                 });
             actor.streamed=true;
         }
-        SyncVillages(scenery);
         int radius = (int)((width * .5f + height) / zoom / 64) + 6;
         int tx = (int)std::floor(world.player.p.x / 32), ty = (int)std::floor(world.player.p.y / 32);
         for (int y = ty - radius; y <= ty + radius; ++y)
@@ -1248,6 +1254,44 @@ public:
     }
 
 private:
+    struct BuildingFootprint
+    {
+        Game::Vec center;
+        IsometricView::Point halfSize;
+        IsometricView::Point screenHalfSize;
+    };
+
+    std::vector<BuildingFootprint> m_BuildingFootprints;
+
+    double RegisterBuildingFootprint(Game::Vec center, IsometricView::Point halfSize)
+    {
+        const auto bounds = IsometricView::GroundHalfExtents(halfSize);
+        m_BuildingFootprints.push_back({center, halfSize, {bounds.x * zoom, bounds.y * zoom}});
+        return bounds.y * zoom;
+    }
+
+    double ResidentBuildingDepthOffset(Game::Vec feet) const
+    {
+        double offset = 0;
+        for (const auto& building : m_BuildingFootprints)
+        {
+            const double dx = feet.x - building.center.x;
+            const double dy = feet.y - building.center.y;
+            if (std::abs(dx) > building.screenHalfSize.x || std::abs(dy) > building.screenHalfSize.y)
+            {
+                continue;
+            }
+
+            const double front = IsometricView::GroundFrontEdge(dx / zoom, building.halfSize) * zoom;
+            if (dy >= front)
+            {
+                // The building is sorted by its nearest corner. Keep residents in front of the wall at their feet.
+                offset = std::max(offset, building.screenHalfSize.y - dy + .05 + dy * .001);
+            }
+        }
+        return offset;
+    }
+
     int m_InspectedNpc = 0;
     const ActorTransform* m_ActorTransform = nullptr;
     float m_ProjectionZoom = 1;
