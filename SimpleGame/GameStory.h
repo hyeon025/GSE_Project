@@ -432,7 +432,7 @@ namespace Story
 
     inline int AvailableBattle(const Game::World& w)
     {
-        if (w.story.stage == Prologue)
+        if (w.story.stage == Prologue || w.story.stage == Successors)
         {
             return 1;
         }

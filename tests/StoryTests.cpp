@@ -44,6 +44,12 @@ void CheckPrologueChoices()
     assert(!Story::FindPrologueSite(world, target));
 
     world.story.stage = Story::Successors;
+    world.storyBattle.phase = LevelOne::Defeated;
+    world.storyBattle.active = false;
+    assert(Story::AvailableBattle(world) == 1);
+    Story::BeginBattle(world, 456);
+    assert(world.story.stage == Story::Successors && world.storyBattle.active);
+    assert(world.storyBattle.encounter == 1 && world.storyBattle.phase == LevelOne::Fighting);
     world.story.villageChoices = 0;
     world.Record(Game::Repaired);
     assert(world.story.villageChoices == 0);

@@ -710,7 +710,7 @@ void Act(int action)
         return;
     }
     if (action == StoryBattle && !InCombat() && Story::AvailableBattle(g_World) &&
-        (g_Panel == 3 || (g_World.story.stage == Story::Prologue && !g_Dialog && !g_Panel)))
+        (g_Panel == 3 || (Story::AvailableBattle(g_World) == 1 && !g_Dialog && !g_Panel)))
     {
         Story::BeginBattle(g_World, NewLevelSeed());
         g_LevelView.reset(new LevelOneView(*g_Scene, g_World.storyBattle));
@@ -1540,7 +1540,7 @@ void StoryPanel()
             Story::FreedomReady(g_World)
         );
     }
-    else if (story.stage == Story::Prologue)
+    else if (Story::AvailableBattle(g_World) == 1)
     {
         AddButton(x + 24, y + h - 58, w - 48, 40, L"\ub9c8\uc744 \uc2b5\uaca9 \uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
     }
@@ -1831,7 +1831,14 @@ void DrawStoryQuest()
     Text(36, 137, Story::Title(stage), g_Ink, 18);
     Wrap(36, 165, QuestCardWidth - 24, Story::Objective(g_World), g_Muted, 14);
     AddButton(36, 222, 136, 32, L"\uc5ec\uc815 \uc548\ub0b4  M", StoryOpen);
-    Text(184, 229, L"\uc8fc\ubcc0 \ub3d9\ubb3c  F: \uacf5\uaca9", g_Muted, 13);
+    if (Story::AvailableBattle(g_World) == 1)
+    {
+        AddButton(184, 222, 178, 32, L"\uc804\ud22c\uc7a5 \ub2e4\uc2dc \uc785\uc7a5", StoryBattle);
+    }
+    else
+    {
+        Text(184, 229, L"\uc8fc\ubcc0 \ub3d9\ubb3c  F: \uacf5\uaca9", g_Muted, 13);
+    }
 }
 
 void DrawPrologueGuide(const Site* site)
