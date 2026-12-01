@@ -92,6 +92,7 @@ namespace LevelOne
         float flash = 0;
         int attack = 0;
         Point aim;
+        Point movementDirection; // Derived from the last simulation step.
     };
 
     struct Projectile
@@ -168,6 +169,19 @@ namespace LevelOne
         std::int64_t nextActorId = 0;
         std::uint64_t generation = 0;
     };
+
+    inline Point EnemyFacing(const Session& s, const Enemy& enemy)
+    {
+        if (enemy.windup > 0)
+        {
+            return Direction(enemy.p, enemy.aim);
+        }
+        if (enemy.movementDirection.x != 0 || enemy.movementDirection.y != 0)
+        {
+            return enemy.movementDirection;
+        }
+        return Direction(enemy.p, s.p);
+    }
 
     inline float MaxHealth(const Session& s)
     {
@@ -816,6 +830,7 @@ namespace LevelOne
         {
             enemy.flash = std::max(0.0f, enemy.flash - dt);
             enemy.spawnTime = std::max(0.0f, enemy.spawnTime - dt);
+            enemy.movementDirection = {};
             if (enemy.spawnTime > 0 || enemy.health <= 0)
             {
                 continue;
@@ -891,7 +906,9 @@ namespace LevelOne
                                                          : 43.0f;
                     if (d > radius + 8)
                     {
+                        const Point previous = enemy.p;
                         Move(s, enemy.p, Point(direction.x * speed * dt, direction.y * speed * dt), radius);
+                        enemy.movementDirection = Direction(previous, enemy.p);
                     }
                 }
             }

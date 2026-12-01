@@ -85,10 +85,15 @@ public:
 
     void Enemy(const LevelOne::Enemy& enemy)
     {
-        auto p = Project(enemy.p);
+        DrawEnemy(enemy, enemy.p);
+    }
+
+    void DrawEnemy(const LevelOne::Enemy& enemy, LevelOne::Point drawPosition)
+    {
+        auto p = Project(drawPosition);
         if (enemy.spawnTime > 0)
         {
-            Ring(enemy.p, 24, Color(.78f, .42f, .33f, .7f), 2);
+            Ring(drawPosition, 24, Color(.78f, .42f, .33f, .7f), 2);
             return;
         }
         Art::DrawRequest imported;
@@ -107,8 +112,12 @@ public:
         imported.clip = enemy.windup > 0 ? "Attack" : "Walk";
         imported.seconds = scene.world.time;
         imported.hitFlash = enemy.flash / LevelOne::HitFlashDuration;
-        Game::Vec direction(level.p.x-enemy.p.x,level.p.y-enemy.p.y);
-        imported.yaw = Wildlife::Yaw(direction);
+        const auto direction = LevelOne::EnemyFacing(level, enemy);
+        // Imported poses are keyed by yaw. Share meshes across nearly identical directions.
+        constexpr int facingSteps = 24;
+        constexpr float angleStep = 6.28318530718f / facingSteps;
+        const int facingStep = (int)std::round(Wildlife::Yaw({direction.x, direction.y}) / angleStep);
+        imported.yaw = ((facingStep + facingSteps) % facingSteps) * angleStep;
         bool loaded = Art::Draw(scene.r, imported);
         if (!loaded && enemy.kind == LevelOne::Boss)
         {
@@ -116,8 +125,10 @@ public:
         }
         else if (!loaded)
         {
+            CharacterMotion motion;
+            motion.Update(direction.x, direction.y, 0, 0);
             scene.Person(
-                Game::Vec(enemy.p.x, enemy.p.y),
+                Game::Vec(drawPosition.x, drawPosition.y),
                 enemy.kind == LevelOne::Archer   ? Game::Matter
                 : enemy.kind == LevelOne::Runner ? Game::Sense
                                                  : Game::Body,
@@ -126,7 +137,7 @@ public:
                 enemy.id,
                 false,
                 false,
-                nullptr,
+                &motion,
                 imported.hitFlash
             );
         }
@@ -142,7 +153,7 @@ public:
         );
         if (enemy.flash > 0)
         {
-            Ring(enemy.p, enemy.kind == LevelOne::Boss ? 24.f : 17.f, Color(2.f, 1.7f, 1.2f, enemy.flash * 4), 2);
+            Ring(drawPosition, enemy.kind == LevelOne::Boss ? 24.f : 17.f, Color(2.f, 1.7f, 1.2f, enemy.flash * 4), 2);
         }
         if (enemy.id == level.targetId)
         {
@@ -434,21 +445,21 @@ public:
         }
         for (const auto& enemy : level.enemies)
         {
-            auto local = enemy;
-            local.aim = {enemy.aim.x - enemy.p.x, enemy.aim.y - enemy.p.y};
-            local.p = {};
             auto& actor = Place(
                 {EnemyNode, enemy.id},
                 characters,
                 enemy.p,
-                local,
+                enemy,
                 [this](const LevelOne::Enemy& data)
                 {
-                    Enemy(data);
+                    DrawEnemy(data, {});
                 }
             );
             if (enemy.windup > 0)
             {
+                auto local = enemy;
+                local.aim = {enemy.aim.x - enemy.p.x, enemy.aim.y - enemy.p.y};
+                local.p = {};
                 auto& warning = Place(
                     {WindupNode, enemy.id},
                     actor.Id(),

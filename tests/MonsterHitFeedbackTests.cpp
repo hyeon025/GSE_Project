@@ -5,8 +5,38 @@
 #include <sstream>
 #include "../SimpleGame/WorldCombat.h"
 
+void CheckEnemyFacing()
+{
+    LevelOne::Session level;
+    level.p = {48, 0};
+    level.blocked[LevelOne::CellOf({})] = 1;
+    level.shotTimer = 10;
+    const LevelOne::Point start(-48, 0);
+    LevelOne::SpawnEnemy(level, LevelOne::Archer, start);
+    auto& enemy = level.enemies.front();
+    enemy.spawnTime = 0;
+
+    const auto idleFacing = LevelOne::EnemyFacing(level, enemy);
+    assert(idleFacing.x == 1 && idleFacing.y == 0);
+
+    LevelOne::Update(level, .01f, {}, false);
+    assert(level.enemies.size() == 1 && enemy.p.x == start.x && enemy.p.y != start.y);
+    const auto travel = LevelOne::Direction(start, enemy.p);
+    const auto chaseFacing = LevelOne::EnemyFacing(level, enemy);
+    assert(chaseFacing.x == travel.x && chaseFacing.y == travel.y);
+
+    enemy.aim = {enemy.p.x - 48, enemy.p.y};
+    enemy.windup = .5f;
+    level.p = {48, 48};
+    LevelOne::Update(level, .01f, {}, false);
+    const auto attackFacing = LevelOne::EnemyFacing(level, enemy);
+    assert(enemy.movementDirection.x == 0 && enemy.movementDirection.y == 0);
+    assert(attackFacing.x == -1 && attackFacing.y == 0);
+}
+
 int main()
 {
+    CheckEnemyFacing();
     for (int species = 0; species < 6; ++species)
     {
         Game::World w;
