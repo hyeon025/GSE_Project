@@ -4,6 +4,118 @@
 #include <sstream>
 #include "../SimpleGame/GameStory.h"
 
+void CheckPrologueChoices()
+{
+    const std::pair<Game::Event, int> choices[] = {
+        {Game::Healed, Story::PrologueAid},
+        {Game::Sacrificed, Story::PrologueAid},
+        {Game::Salvaged, Story::PrologueSupplies},
+        {Game::Robbed, Story::PrologueSupplies},
+        {Game::Repaired, Story::PrologueCamp},
+        {Game::Rested, Story::PrologueCamp}
+    };
+    for (const auto& choice : choices)
+    {
+        Game::World world;
+        world.Record(choice.first);
+        assert(world.story.villageChoices == choice.second);
+    }
+
+    const auto& goals = Story::PrologueGoals();
+    assert(goals[0].choice == Story::PrologueAid);
+    assert(goals[1].choice == Story::PrologueSupplies);
+    assert(goals[2].choice == Story::PrologueCamp);
+
+    Game::World world;
+    assert(Story::AvailableBattle(world) == 1);
+    Story::BeginBattle(world, 123);
+    assert(world.storyBattle.active && world.storyBattle.encounter == 1 && !world.levelOne.active);
+    assert(world.story.villageChoices == 0);
+
+    world.Record(Game::Healed);
+    world.Record(Game::Sacrificed);
+    assert(world.story.villageChoices == Story::PrologueAid);
+    world.Record(Game::Salvaged);
+    assert(world.story.villageChoices == (Story::PrologueAid | Story::PrologueSupplies));
+    Game::Site target{};
+    assert(Story::FindPrologueSite(world, target));
+    world.Record(Game::Repaired);
+    assert(world.story.villageChoices == Story::PrologueChoiceMask);
+    assert(!Story::FindPrologueSite(world, target));
+
+    world.story.stage = Story::Successors;
+    world.story.villageChoices = 0;
+    world.Record(Game::Repaired);
+    assert(world.story.villageChoices == 0);
+    assert(!Story::FindPrologueSite(world, target));
+}
+
+void CheckPrologueGuidance()
+{
+    Game::World world;
+    const auto wounded = Game::GetSite(-1, 0);
+    const auto cache = Game::GetSite(1, 0);
+    const auto camp = Game::GetSite(0, 0);
+    const auto herb = Game::GetSite(-1, -1);
+    auto& player = world.player;
+
+    Game::Site target{};
+    assert(Story::FindPrologueSite(world, target) && target.key == wounded.key);
+    player.p = cache.p;
+    assert(Story::FindPrologueSite(world, target) && target.key == cache.key);
+
+    player.health = 18;
+    assert(Story::PrologueSiteChoice(world, wounded) == Story::PrologueAid);
+    player.herbs = 0;
+    assert(Story::PrologueSiteChoice(world, wounded) == Story::PrologueSupplies);
+    assert(Story::PrologueSiteChoice(world, herb) == Story::PrologueAid);
+    world.states[herb.key].readyAt = 10;
+    assert(!Story::PrologueSiteChoice(world, herb));
+    player.health = 19;
+    assert(Story::PrologueSiteChoice(world, wounded) == Story::PrologueAid);
+    world.states[wounded.key].stage = 1;
+    assert(!Story::PrologueSiteChoice(world, wounded));
+    world.states[cache.key].stage = 1;
+    assert(!Story::PrologueSiteChoice(world, cache));
+
+    world.Record(Game::Robbed);
+    world.states[cache.key].stage = 0;
+    player.wood = 1;
+    assert(Story::PrologueSiteChoice(world, cache) == Story::PrologueCamp);
+    assert(!Story::PrologueSiteChoice(world, camp));
+    player.wood = 2;
+    assert(Story::PrologueSiteChoice(world, camp) == Story::PrologueCamp);
+    assert(!Story::PrologueSiteChoice(world, cache));
+
+    world.states[camp.key].stage = 1;
+    player.bread = 0;
+    assert(!Story::PrologueSiteChoice(world, camp));
+    player.wood = 0;
+    player.bread = 1;
+    assert(Story::PrologueSiteChoice(world, camp) == Story::PrologueCamp);
+    world.Record(Game::Rested);
+    assert(!Story::PrologueSiteChoice(world, cache));
+    assert(!Story::PrologueSiteChoice(world, camp));
+
+    player.p = {};
+    for (const auto& site : Game::Sites(player.p, 3))
+    {
+        if (site.kind == Game::Wounded)
+        {
+            world.states[site.key].stage = 1;
+        }
+        assert(!Story::PrologueSiteChoice(world, site));
+    }
+    assert(Story::FindPrologueSite(world, target));
+    assert(std::abs(target.key.first) > 3 || std::abs(target.key.second) > 3);
+    assert(Story::PrologueSiteChoice(world, target) == Story::PrologueAid);
+    const double distance = Game::Distance(player.p, target.p);
+    for (const auto& site : Game::Sites(player.p, 8))
+    {
+        assert(!Story::PrologueSiteChoice(world, site) || distance <= Game::Distance(player.p, site.p));
+    }
+}
+
 void CheckSuccessionAndStory()
 {
     Game::World world;
@@ -139,6 +251,8 @@ void CheckEndings()
 
 int main()
 {
+    CheckPrologueChoices();
+    CheckPrologueGuidance();
     CheckSuccessionAndStory();
     CheckEndings();
 }

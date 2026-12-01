@@ -9,6 +9,15 @@
 
 namespace Story
 {
+    enum PrologueChoice
+    {
+        PrologueAid = 1,
+        PrologueSupplies = 2,
+        PrologueCamp = 4
+    };
+
+    constexpr int PrologueChoiceMask = PrologueAid | PrologueSupplies | PrologueCamp;
+
     enum Stage
     {
         Prologue,
@@ -115,9 +124,9 @@ namespace Story
         in >> magic >> version >> s.stage >> s.villageChoices >> s.clues >> s.relics >> s.childId >> s.ending >>
             s.worldTrait >> s.childComplete >> s.nextBirth;
         if (!in || magic != "STORY" || version != 1 || s.stage < Prologue || s.stage > Aftermath ||
-            s.villageChoices < 0 || s.villageChoices > 7 || s.clues < 0 || s.clues > 7 || s.relics < 0 ||
-            s.relics > 63 || s.childId < 0 || s.ending < None || s.ending > Freedom || s.worldTrait < 0 ||
-            s.worldTrait > 6 || !std::isfinite(s.nextBirth) || s.nextBirth < 0 ||
+            s.villageChoices < 0 || s.villageChoices > PrologueChoiceMask || s.clues < 0 || s.clues > 7 ||
+            s.relics < 0 || s.relics > 63 || s.childId < 0 || s.ending < None || s.ending > Freedom ||
+            s.worldTrait < 0 || s.worldTrait > 6 || !std::isfinite(s.nextBirth) || s.nextBirth < 0 ||
             (s.stage == Aftermath) != (s.ending != None))
         {
             return false;

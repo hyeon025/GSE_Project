@@ -63,6 +63,7 @@ int g_MouseX = 0, g_MouseY = 0;
 bool g_Dialog = false, g_DeathConfirm = false, g_SaveBlocked = false, g_Focused = true;
 bool g_NpcEconomy = false;
 double g_Autosave = 0;
+constexpr double InteractionRange = 64;
 float g_UiScale = 1;
 std::wstring g_Toast;
 float g_ToastTime = 0;
@@ -113,6 +114,7 @@ enum Action
     Share,
     TrainNpc,
     EnterLevel = 60,
+    PrologueInspect,
     StoryOpen = 70,
     StoryAdvance,
     StoryBattle,
@@ -238,7 +240,7 @@ void RefreshTargets()
         return;
     }
     g_Sites = Sites(g_World.player.p, 3);
-    double best = 64;
+    double best = InteractionRange;
     g_TargetKind = -1;
     g_TargetIndex = -1;
     for (size_t i = 0; i < g_Sites.size(); ++i)
@@ -703,7 +705,19 @@ void Act(int action)
     {
         g_Panel = g_Panel == 3 ? 0 : 3;
         g_Dialog = g_DeathConfirm = false;
+        g_Buttons.clear();
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+        return;
+    }
+    if (action == StoryBattle && !InCombat() && Story::AvailableBattle(g_World) &&
+        (g_Panel == 3 || (g_World.story.stage == Story::Prologue && !g_Dialog && !g_Panel)))
+    {
+        Story::BeginBattle(g_World, NewLevelSeed());
+        g_LevelView.reset(new LevelOneView(*g_Scene, g_World.storyBattle));
+        g_Panel = 0;
+        g_Buttons.clear();
+        std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+        Persist();
         return;
     }
     if (g_Panel == 3 && !InCombat())
@@ -711,16 +725,6 @@ void Act(int action)
         if (action == StoryAdvance)
         {
             Story::Advance(g_World);
-            Persist();
-            return;
-        }
-        if (action == StoryBattle && Story::AvailableBattle(g_World))
-        {
-            Story::BeginBattle(g_World, NewLevelSeed());
-            g_LevelView.reset(new LevelOneView(*g_Scene, g_World.storyBattle));
-            g_Panel = 0;
-            g_Buttons.clear();
-            std::fill(std::begin(g_Keys), std::end(g_Keys), false);
             Persist();
             return;
         }
@@ -752,6 +756,7 @@ void Act(int action)
         g_Dialog = false;
         g_DeathConfirm = false;
         g_Panel = 0;
+        g_Buttons.clear();
         return;
     }
     if (action == Journal || action == Abilities)
@@ -759,6 +764,7 @@ void Act(int action)
         g_Panel = g_Panel == (action == Journal ? 1 : 2) ? 0 : (action == Journal ? 1 : 2);
         g_Dialog = false;
         g_DeathConfirm = false;
+        g_Buttons.clear();
         return;
     }
     if (action == SaveNow)
@@ -769,16 +775,43 @@ void Act(int action)
         }
         return;
     }
-    if (action == Open)
+    if (action == Open || action == PrologueInspect)
     {
         g_NpcEconomy = false;
         RefreshTargets();
+        if (action == PrologueInspect)
+        {
+            if (g_Dialog || g_Panel || InCombat())
+            {
+                return;
+            }
+            Site site{};
+            if (!Story::FindPrologueSite(g_World, site) || Distance(g_World.player.p, site.p) >= InteractionRange)
+            {
+                return;
+            }
+            const auto target = std::find_if(
+                g_Sites.begin(),
+                g_Sites.end(),
+                [&](const Site& nearby)
+                {
+                    return nearby.key == site.key;
+                }
+            );
+            if (target == g_Sites.end())
+            {
+                return;
+            }
+            g_TargetKind = 1;
+            g_TargetIndex = (int)(target - g_Sites.begin());
+        }
         if (g_TargetKind < 0)
         {
             return;
         }
         g_Dialog = true;
         g_Panel = 0;
+        g_Buttons.clear();
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
         return;
     }
@@ -1207,7 +1240,7 @@ void Bar(float x, float y, float w, float value, Color c)
     Box(x, y, w * std::max(0.f, std::min(value, 100.f)) / 100, 5, c);
 }
 
-void Map()
+void Map(const Site* prologueSite)
 {
     float x = UiWidth() - 216, y = 106, size = 192;
     Box(x, y, size, size, Color(.065f, .09f, .08f, .94f));
@@ -1269,6 +1302,16 @@ void Map()
     for (int village = 0; village < Society::VillageCount; ++village)
     {
         mark(VillageCenter(village), Color(.88f, .81f, .52f), 5);
+    }
+    if (prologueSite)
+    {
+        const auto offset =
+            IsometricView::Project({prologueSite->p.x - g_World.player.p.x, prologueSite->p.y - g_World.player.p.y, 0});
+        const double divisor = std::max(3.0, std::max(std::abs(offset.x), std::abs(offset.y)) / 84);
+        const float mx = x + 96 + (float)(offset.x / divisor);
+        const float my = y + 96 + (float)(offset.y / divisor);
+        Box(mx - 5, my - 5, 10, 10, Color(.12f, .10f, .05f));
+        Box(mx - 3, my - 3, 6, 6, Color(1.f, .82f, .38f));
     }
     mark(g_World.player.p, g_Ink, 3.5f);
     auto north = IsometricView::Project({0, 1, 0});
@@ -1363,6 +1406,51 @@ void SidePanel()
     }
 }
 
+void DrawPrologueChecklist(float x, float y, float width)
+{
+    const int choices = g_World.story.villageChoices;
+    Text(x, y, L"\uc120\ud0dd \uc900\ube44", g_Accent, 17);
+    Text(
+        x + width - 100,
+        y,
+        std::to_wstring(Story::Bits(choices)) + L" / " + std::to_wstring(Story::PrologueGoals().size()),
+        g_Accent,
+        16
+    );
+    y += 28;
+    for (const auto& goal : Story::PrologueGoals())
+    {
+        const bool done = (choices & goal.choice) != 0;
+        Box(x, y, width, 38, done ? Color(.12f, .20f, .15f) : Color(.10f, .14f, .13f));
+        Text(x + 10, y + 3, goal.title, g_Ink, 14);
+        Text(x + 10, y + 20, goal.instruction, g_Muted, 12);
+        Text(
+            x + width - 58,
+            y + 10,
+            done ? L"\uc644\ub8cc" : L"\ubbf8\uc644\ub8cc",
+            done ? Color(.67f, .84f, .61f) : g_Muted,
+            13
+        );
+        y += 41;
+    }
+    Text(
+        x,
+        y + 1,
+        L"\uc9c0\uae08 \ub9c8\uc744 \uc2b5\uaca9 \uc804\ud22c\uc5d0 \ucc38\uc5ec\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
+        g_Accent,
+        13
+    );
+    const auto& player = g_World.player;
+    Text(
+        x,
+        y + 22,
+        L"\ubcf4\uc720 \u00b7 \uc57d\ucd08 " + std::to_wstring(player.herbs) + L" \u00b7 \ubaa9\uc7ac " +
+            std::to_wstring(player.wood) + L" \u00b7 \ube75 " + std::to_wstring(player.bread),
+        g_Muted,
+        13
+    );
+}
+
 void StoryPanel()
 {
     g_Buttons.clear();
@@ -1374,7 +1462,14 @@ void StoryPanel()
     Text(x + 24, y + 14, Story::QuestId(story.stage), g_Accent, 13);
     Text(x + 24, y + 38, Story::Title(story.stage), g_Ink, 21);
     float row = Wrap(x + 24, y + 76, w - 48, Story::Passage(g_World), g_Muted, 15) + 12;
-    row = Wrap(x + 24, row, w - 48, Story::Objective(g_World), g_Ink, 15) + 10;
+    if (story.stage == Story::Prologue)
+    {
+        DrawPrologueChecklist(x + 24, row, w - 48);
+    }
+    else
+    {
+        row = Wrap(x + 24, row, w - 48, Story::Objective(g_World), g_Ink, 15) + 10;
+    }
     if (story.stage == Story::Ruins)
     {
         for (int i = 0; i < AbilityCount; ++i)
@@ -1445,12 +1540,15 @@ void StoryPanel()
             Story::FreedomReady(g_World)
         );
     }
+    else if (story.stage == Story::Prologue)
+    {
+        AddButton(x + 24, y + h - 58, w - 48, 40, L"\ub9c8\uc744 \uc2b5\uaca9 \uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
+    }
     else if (Story::AvailableBattle(g_World))
     {
-        const wchar_t* label =
-            story.stage == Story::Prologue ? L"\ub9c8\uc744\uc744 \ub36e\uce5c \uc2b5\uaca9\uc5d0 \ub9de\uc120\ub2e4"
-            : story.stage == Story::Abelon ? L"\ubd89\uc740 \uc608\ubc30\ub2f9\uc73c\ub85c \uac04\ub2e4"
-                                           : L"\ud0dc\ucd08\uc758 \ubb18\uc9c0\ub85c \ub4e4\uc5b4\uac04\ub2e4";
+        const wchar_t* label = story.stage == Story::Abelon
+                                   ? L"\ubd89\uc740 \uc608\ubc30\ub2f9\uc73c\ub85c \uac04\ub2e4"
+                                   : L"\ud0dc\ucd08\uc758 \ubb18\uc9c0\ub85c \ub4e4\uc5b4\uac04\ub2e4";
         AddButton(x + 24, y + h - 58, w - 48, 40, label, StoryBattle);
     }
     else if (Story::CanAdvance(g_World))
@@ -1714,6 +1812,115 @@ void DrawAffinityGain(float x, float y, float progress)
     Line(x + 13, y + 12 - spark, x + 13, y + 12 + spark, 1, glow);
 }
 
+constexpr float QuestCardLeft = 24;
+constexpr float QuestCardWidth = 350;
+constexpr float PrologueCardBottom = 329;
+
+void DrawQuestCard(float bottom)
+{
+    constexpr float top = 104;
+    Box(QuestCardLeft, top, QuestCardWidth, bottom - top, Color(.065f, .093f, .080f, .96f));
+    Line(QuestCardLeft, top, QuestCardLeft + QuestCardWidth, top, 1.5f, g_Accent);
+}
+
+void DrawStoryQuest()
+{
+    const int stage = g_World.story.stage;
+    DrawQuestCard(266);
+    Text(36, 115, L"\uba54\uc778 \ud018\uc2a4\ud2b8", g_Accent, 12);
+    Text(36, 137, Story::Title(stage), g_Ink, 18);
+    Wrap(36, 165, QuestCardWidth - 24, Story::Objective(g_World), g_Muted, 14);
+    AddButton(36, 222, 136, 32, L"\uc5ec\uc815 \uc548\ub0b4  M", StoryOpen);
+    Text(184, 229, L"\uc8fc\ubcc0 \ub3d9\ubb3c  F: \uacf5\uaca9", g_Muted, 13);
+}
+
+void DrawPrologueGuide(const Site* site)
+{
+    const int done = Story::Bits(g_World.story.villageChoices);
+    DrawQuestCard(PrologueCardBottom);
+    Text(36, 115, L"\ud018\uc2a4\ud2b8 \u00b7 \uccab \uc804\ud22c \uc900\ube44", g_Ink, 17);
+    Text(309, 117, std::to_wstring(done) + L" / " + std::to_wstring(Story::PrologueGoals().size()), g_Accent, 15);
+    Text(
+        36,
+        146,
+        L"\uc900\ube44\ub294 \uc120\ud0dd\uc785\ub2c8\ub2e4. \ubc14\ub85c \uc804\ud22c\uc5d0 \ucc38\uc5ec\ud560 \uc218 \uc788\uc5b4\uc694.",
+        g_Muted,
+        13
+    );
+    const int tracked = site ? Story::PrologueSiteChoice(g_World, *site) : 0;
+    float row = 167;
+    for (const auto& goal : Story::PrologueGoals())
+    {
+        const bool completed = (g_World.story.villageChoices & goal.choice) != 0;
+        const bool active = !completed && goal.choice == tracked;
+        if (completed)
+        {
+            Box(36, row - 2, QuestCardWidth - 24, 21, Color(.13f, .21f, .15f));
+        }
+        else if (active)
+        {
+            Box(36, row - 2, QuestCardWidth - 24, 21, Color(.22f, .19f, .11f));
+        }
+        Text(43, row, goal.title, active ? g_Accent : completed ? g_Ink : g_Muted, 14);
+        Text(
+            302,
+            row,
+            completed ? L"\uc644\ub8cc"
+            : active  ? L"\uc548\ub0b4 \uc911"
+                      : L"\ubbf8\uc644\ub8cc",
+            completed ? Color(.71f, .87f, .62f)
+            : active  ? g_Accent
+                      : g_Muted,
+            13
+        );
+        row += 23;
+    }
+
+    const double distance = site ? Distance(g_World.player.p, site->p) : 0;
+    const bool inRange = site && distance < InteractionRange;
+    if (site)
+    {
+        std::wstring target = SiteName(*site);
+        if (site->kind == Cache && tracked == Story::PrologueCamp)
+        {
+            target = L"\uc57c\uc601\uc9c0\uc5d0 \uc4f8 \ubaa9\uc7ac \ucc59\uae30\uae30";
+        }
+        else if (site->kind == Herb)
+        {
+            target = L"\ud589\uc778 \uce58\ub8cc\uc5d0 \uc4f8 \uc57d\ucd08 \ucc44\uc9d1";
+        }
+        Text(
+            36,
+            241,
+            L"\ubaa9\ud45c \u00b7 " + target + L"  " + std::to_wstring((int)std::ceil(distance)) + L"m",
+            g_Accent,
+            15
+        );
+        Text(
+            36,
+            264,
+            inRange
+                ? L"\ubc84\ud2bc\uc744 \ub20c\ub7ec \uc774 \ubaa9\ud45c\ub97c \uc0b4\ud3b4\ubcf4\uc138\uc694."
+                : L"WASD\ub85c \uacf5\uc911\uc758 \uae08\ube5b \ud654\uc0b4\ud45c\ub97c \ub530\ub77c\uac00\uc138\uc694.",
+            g_Muted,
+            13
+        );
+        const auto position = g_Scene->Project(site->p);
+        const auto arrival = g_Scene->QuestArrowArrivalPosition(position);
+        const float x = (float)(arrival.x / g_UiScale);
+        const float y = (float)(arrival.y / g_UiScale);
+        const bool pointDownAtTarget = inRange && x >= QuestCardLeft + QuestCardWidth + 12 && x <= UiWidth() - 226 &&
+                                       y >= 106 && y <= UiHeight() - 169;
+        g_Scene->DrawQuestArrow(position, pointDownAtTarget, glfwGetTime(), g_UiScale);
+    }
+    AddButton(36, 286, 100, 32, L"\uc5ec\uc815 \uc548\ub0b4 M", StoryOpen);
+    if (inRange)
+    {
+        AddButton(142, 286, 115, 32, L"\ubaa9\ud45c \uc0b4\ud3b4\ubcf4\uae30", PrologueInspect);
+    }
+    AddButton(263, 286, 99, 32, L"\uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
+}
+
 void RenderUI()
 {
     if (g_Panel == 4)
@@ -1725,17 +1932,30 @@ void RenderUI()
     g_Buttons.clear();
     auto& p = g_World.player;
     float w = UiWidth(), h = UiHeight();
+    Site prologueTarget{};
+    const Site* prologueSite = nullptr;
     if (!g_Dialog && !g_Panel)
     {
-        Text(24, 110, Story::Title(g_World.story.stage), g_Accent, 18);
-        Wrap(24, 139, 300, Story::Objective(g_World), g_Muted, 14);
-        AddButton(24, 222, 140, 40, L"\uc5ec\uc815", StoryOpen);
-        Text(172,230,L"\uc8fc\ubcc0 \ub3d9\ubb3c  F: \uacf5\uaca9",g_Muted,13);
+        const bool prologue = g_World.story.stage == Story::Prologue;
+        if (prologue)
+        {
+            if (Story::FindPrologueSite(g_World, prologueTarget))
+            {
+                prologueSite = &prologueTarget;
+            }
+            DrawPrologueGuide(prologueSite);
+            Text(24, 337, L"\uc8fc\ubcc0 \ub3d9\ubb3c  F: \uacf5\uaca9", g_Muted, 13);
+        }
+        else
+        {
+            DrawStoryQuest();
+        }
+        const float marketY = prologue ? 360.f : 280.f;
         int village = Society::NearestVillage(p.p);
         const auto& market = g_World.society.villages[village];
         Text(
             24,
-            280,
+            marketY,
             std::wstring(Society::VillageName(village)) + L"  /  " +
                 std::to_wstring((int)Distance(p.p, VillageCenter(village))) + L"m",
             g_Ink,
@@ -1743,7 +1963,7 @@ void RenderUI()
         );
         Text(
             24,
-            305,
+            marketY + 25,
             L"\uc2dc\uc7a5 \ubb3c\ud488 " + std::to_wstring(market.stock) + L"  \uacf5\ub3d9 \uae08\uace0 " +
                 std::to_wstring(market.treasury),
             g_Muted,
@@ -1752,7 +1972,12 @@ void RenderUI()
         int row = 0;
         for (auto it = g_World.society.events.rbegin(); it != g_World.society.events.rend() && row < 3; ++it, ++row)
         {
-            Text(24, 336 + row * 22.f, Society::EventText(*it), g_Muted, 13);
+            const float eventY = marketY + 56 + row * 22.f;
+            if (prologue && eventY + 16 > h - (g_ToastTime > 0 ? 225 : 153))
+            {
+                break;
+            }
+            Text(24, eventY, Society::EventText(*it), g_Muted, 13);
         }
     }
     Box(0, 0, w, 88, Color(.055f, .08f, .075f, .93f));
@@ -1781,7 +2006,7 @@ void RenderUI()
     Text(w - 215, 49, L"\ub098\uc758 \uc8fd\uc74c  " + std::to_wstring(g_World.deaths), g_Muted, 14);
     if (!g_Panel && !g_Dialog)
     {
-        Map();
+        Map(prologueSite);
     }
     Box(0, h - 76, w, 76, Color(.055f, .08f, .075f, .95f));
     Line(0, h - 76, w, h - 76, 1, Color(.34f, .39f, .33f));
@@ -2730,7 +2955,7 @@ int main(int argc, char** argv)
         }
     );
     Visibility(glfwGetWindowAttrib(g_Window, GLFW_FOCUSED));
-    std::cout << "Level 1: auto-fire | WASD move | Space sprint | Esc/P pause | F1 resume field from world\n"
+    std::cout << "Story battles: auto-fire | WASD move | Space sprint | Esc/P pause | M journey guide\n"
               << "F6 toggle post-processing | F9 mute/unmute audio\n"
               << "WASD move | Space sprint | E interact | 1-3 choose | Q innate | R adjacent\n"
               << "J journal | C abilities | wheel zoom | Esc close panel | window close saves\n";

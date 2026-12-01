@@ -1,8 +1,119 @@
 #pragma once
 #include "GameWorld.h"
+#include <limits>
 
 namespace Story
 {
+    struct PrologueGoal
+    {
+        int choice;
+        const wchar_t* title;
+        const wchar_t* instruction;
+    };
+
+    inline const std::array<PrologueGoal, 3>& PrologueGoals()
+    {
+        static const std::array<PrologueGoal, 3> goals = {
+            {{PrologueAid,
+             L"\ubd80\uc0c1\ub2f9\ud55c \ud589\uc778 \ub3d5\uae30",
+              L"\uc57d\ucd08 1\ub85c \uce58\ub8cc\ud558\uac70\ub098 \uccb4\ub825 18\uc744 \uc368\uc11c \uad6c\ud638\ud569\ub2c8\ub2e4."
+             },
+             {PrologueSupplies,
+              L"\ubcf4\uae09 \ud655\ubcf4",
+              L"\uc218\ub808\uc5d0\uc11c \ubaa9\uc7ac 2\uc640 \ube75 1\uc744 \ucc59\uae30\uac70\ub098 \ud589\uc778\uc758 \uc2dd\ub7c9\uc744 \ube7c\uc557\uc2b5\ub2c8\ub2e4."
+             },
+             {PrologueCamp,
+             L"\uc57c\uc601\uc9c0 \uc774\uc6a9",
+              L"\ubaa9\uc7ac 2\ub85c \ubcf5\uad6c\ud558\uac70\ub098 \ubcf5\uad6c\ub41c \uacf3\uc5d0\uc11c \ube75 1\ub85c \uc27d\ub2c8\ub2e4."
+             }}
+        };
+        return goals;
+    }
+
+    inline int PrologueSiteChoice(const Game::World& w, const Game::Site& site)
+    {
+        const int remaining = PrologueChoiceMask & ~w.story.villageChoices;
+        const auto& p = w.player;
+        const auto state = Game::State(w, site.key);
+        switch (site.kind)
+        {
+            case Game::Wounded:
+                if (state.stage != 0)
+                {
+                    return 0;
+                }
+                if ((remaining & PrologueAid) && (p.herbs > 0 || p.health > 18))
+                {
+                    return PrologueAid;
+                }
+                return remaining & PrologueSupplies;
+            case Game::Cache:
+                if (state.stage != 0)
+                {
+                    return 0;
+                }
+                if (remaining & PrologueSupplies)
+                {
+                    return PrologueSupplies;
+                }
+                return p.wood < 2 ? remaining & PrologueCamp : 0;
+            case Game::Camp:
+                return (state.stage == 0 ? p.wood >= 2 : p.bread > 0) ? remaining & PrologueCamp : 0;
+            case Game::Herb:
+                return p.herbs == 0 && p.health <= 18 && w.time >= state.readyAt ? remaining & PrologueAid : 0;
+            default:
+                return 0;
+        }
+    }
+
+    inline bool FindPrologueSite(const Game::World& w, Game::Site& closest)
+    {
+        if (w.story.stage != Prologue || w.story.villageChoices == PrologueChoiceMask)
+        {
+            return false;
+        }
+
+        const auto p = w.player.p;
+        const int cx = Game::Chunk(p.x), cy = Game::Chunk(p.y);
+        double closestDistance = std::numeric_limits<double>::infinity();
+        const auto consider = [&](int x, int y)
+        {
+            const auto site = Game::GetSite(cx + x, cy + y);
+            if (!PrologueSiteChoice(w, site))
+            {
+                return;
+            }
+            const double distance = Game::Distance(p, site.p);
+            if (distance < closestDistance)
+            {
+                closest = site;
+                closestDistance = distance;
+            }
+        };
+
+        consider(0, 0);
+        for (int radius = 1;; ++radius)
+        {
+            for (int x = -radius; x <= radius; ++x)
+            {
+                consider(x, -radius);
+                consider(x, radius);
+            }
+            for (int y = 1 - radius; y < radius; ++y)
+            {
+                consider(-radius, y);
+                consider(radius, y);
+            }
+
+            // Hand-placed sites near the start may spill into an adjacent chunk.
+            const double unseenDistance = (radius - 1) * Game::SiteChunkSize;
+            if (closestDistance <= unseenDistance)
+            {
+                return true;
+            }
+        }
+    }
+
     inline int Count(const Game::World& w, int condition)
     {
         int count = 0;
@@ -121,8 +232,8 @@ namespace Story
         switch (s.stage)
         {
             case Prologue:
-                return L"\ubcd1\uc790, \ubcf4\uae09 \uc218\ub808, \uc57c\uc601\uc9c0\uc5d0\uc11c \uc11c\ub85c \ub2e4\ub978 \uc120\ud0dd\uc744 \ub0a8\uae34\ub2e4. " +
-                       std::to_wstring(Bits(s.villageChoices)) + L" / 2";
+                return L"\ub9c8\uc744 \uc2b5\uaca9 \uc804\ud22c\uc5d0 \ucc38\uac00\ud55c\ub2e4. \uc120\ud0dd \uc900\ube44 " +
+                       std::to_wstring(Bits(s.villageChoices)) + L" / " + std::to_wstring(PrologueGoals().size());
             case Successors:
                 return L"\uc11c\ub85c \ub2e4\ub978 \uacc4\uc2b9\uc790\uc758 \uc774\uc57c\uae30\ub97c \ub4e3\ub294\ub2e4. " +
                        std::to_wstring(Count(w, 1)) + L" / 3";
@@ -321,7 +432,7 @@ namespace Story
 
     inline int AvailableBattle(const Game::World& w)
     {
-        if (w.story.stage == Prologue && Bits(w.story.villageChoices) >= 2)
+        if (w.story.stage == Prologue)
         {
             return 1;
         }

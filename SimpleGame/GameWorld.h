@@ -193,27 +193,29 @@ namespace Game
             {
                 if (e == Healed || e == Sacrificed)
                 {
-                    story.villageChoices |= 1;
+                    story.villageChoices |= Story::PrologueAid;
                 }
                 if (e == Robbed || e == Salvaged)
                 {
-                    story.villageChoices |= 2;
+                    story.villageChoices |= Story::PrologueSupplies;
                 }
                 if (e == Repaired || e == Rested)
                 {
-                    story.villageChoices |= 4;
+                    story.villageChoices |= Story::PrologueCamp;
                 }
             }
             dirty = true;
         }
     };
 
+    constexpr double SiteChunkSize = 320;
+
     inline Site GetSite(int cx, int cy)
     {
         unsigned h = Hash(cx, cy, 91);
         Site s;
         s.key = Key(cx, cy);
-        s.p = Vec(cx * 320.0 + 80 + h % 160, cy * 320.0 + 80 + (h / 173) % 160);
+        s.p = Vec(cx * SiteChunkSize + 80 + h % 160, cy * SiteChunkSize + 80 + (h / 173) % 160);
         s.kind = (SiteKind)(h % 6);
         s.ability = (Ability)((h / 13) % AbilityCount);
         if (cx == 0 && cy == 0)
@@ -260,7 +262,7 @@ namespace Game
 
     inline int Chunk(double p)
     {
-        return (int)std::floor(p / 320.0);
+        return (int)std::floor(p / SiteChunkSize);
     }
 
     inline SiteState State(const World& w, Key key)
@@ -963,7 +965,7 @@ namespace Game
         else
         {
             result.story.stage = result.deaths ? Story::Successors : Story::Prologue;
-            result.story.villageChoices = result.levelOne.completedOnce ? 7 : 0;
+            result.story.villageChoices = result.levelOne.completedOnce ? Story::PrologueChoiceMask : 0;
             // Older saves have no death history; never invent missing memories.
         }
         if (version < 10)
