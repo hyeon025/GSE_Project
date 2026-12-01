@@ -20,6 +20,14 @@ namespace LevelOne
     constexpr int KillGoal = 24;
     constexpr int SoulGoal = 12;
     constexpr float HitFlashDuration = .30f;
+    constexpr float RaidBossWarningAt = 20;
+    constexpr float RaidTimeLimit = 75;
+    constexpr float BossWarningDuration = 3;
+    constexpr float BossSlamRadius = 76;
+    constexpr float BossSweepRadius = 128;
+    constexpr double BossSweepHalfAngle = .8726646259971648;
+    constexpr float BossQuakeInnerRadius = 64;
+    constexpr float BossQuakeOuterRadius = 166;
 
     struct Point
     {
@@ -94,6 +102,118 @@ namespace LevelOne
         Point aim;
         Point movementDirection; // Derived from the last simulation step.
     };
+
+    enum class BossPattern
+    {
+        Slam,
+        Volley,
+        Shockwave,
+        Sweep,
+        Quake
+    };
+
+    inline BossPattern CurrentBossPattern(const Enemy& enemy, int encounter = 0)
+    {
+        // Keep the existing even/odd attack rules used by Enoch's story traits.
+        if (enemy.attack % 2 == 0)
+        {
+            if (encounter != 3)
+            {
+                if (enemy.attack % 8 == 4)
+                {
+                    return BossPattern::Sweep;
+                }
+                if (enemy.attack % 8 == 6)
+                {
+                    return BossPattern::Quake;
+                }
+            }
+            return BossPattern::Slam;
+        }
+        return encounter != 3 && enemy.attack % 4 == 1 ? BossPattern::Volley : BossPattern::Shockwave;
+    }
+
+    inline bool BossEnraged(const Enemy& enemy)
+    {
+        return enemy.health <= enemy.maxHealth * .5f;
+    }
+
+    inline const wchar_t* BossPatternName(BossPattern pattern)
+    {
+        switch (pattern)
+        {
+            case BossPattern::Slam:
+                return L"\uc9c0\uba74 \uac15\ud0c0";
+            case BossPattern::Volley:
+                return L"\ubd80\ucc44\uaf34 \uc0ac\uaca9";
+            case BossPattern::Shockwave:
+                return L"\ubc29\uc0ac \ucda9\uaca9\ud30c";
+            case BossPattern::Sweep:
+                return L"\uc804\ubc29 \ud729\uc4f8\uae30";
+            case BossPattern::Quake:
+                return L"\uace0\ub9ac \uc9c0\uc9c4";
+        }
+        return L"";
+    }
+
+    inline float BossWindup(BossPattern pattern)
+    {
+        switch (pattern)
+        {
+            case BossPattern::Volley:
+                return 1.f;
+            case BossPattern::Shockwave:
+                return 1.25f;
+            case BossPattern::Quake:
+                return 1.35f;
+            default:
+                return 1.2f;
+        }
+    }
+
+    inline float BossAttackRange(BossPattern pattern)
+    {
+        return pattern == BossPattern::Sweep   ? BossSweepRadius - 20
+               : pattern == BossPattern::Quake ? BossQuakeOuterRadius - 20
+                                               : 320.f;
+    }
+
+    inline double BossAimAngle(const Enemy& enemy)
+    {
+        return std::atan2(enemy.aim.y - enemy.p.y, enemy.aim.x - enemy.p.x);
+    }
+
+    inline bool BossAreaHits(const Enemy& enemy, BossPattern pattern, Point target)
+    {
+        const double distance = Distance(enemy.p, target);
+        if (pattern == BossPattern::Quake)
+        {
+            return distance >= BossQuakeInnerRadius && distance <= BossQuakeOuterRadius;
+        }
+
+        const double heading = BossAimAngle(enemy);
+        const double forward = (target.x - enemy.p.x) * std::cos(heading) + (target.y - enemy.p.y) * std::sin(heading);
+        return distance <= BossSweepRadius && forward >= distance * std::cos(BossSweepHalfAngle);
+    }
+
+    inline int BossProjectileCount(BossPattern pattern)
+    {
+        return pattern == BossPattern::Volley ? 5 : 10;
+    }
+
+    inline float BossProjectileRange(BossPattern pattern)
+    {
+        return pattern == BossPattern::Volley ? 450.f : 300.f;
+    }
+
+    inline Point BossProjectileDirection(const Enemy& enemy, BossPattern pattern, int shot)
+    {
+        constexpr double turn = 6.283185307179586;
+        const double heading = BossAimAngle(enemy);
+        const double offset = pattern == BossPattern::Volley ? (shot - 2) * (turn / 24) : (shot + .5) * (turn / 10);
+        const double angle = heading + offset;
+        return {std::cos(angle), std::sin(angle)};
+    }
 
     struct Projectile
     {
@@ -215,7 +335,8 @@ namespace LevelOne
 
     inline const wchar_t* BossName(const Session& s)
     {
-        return s.encounter == 2   ? L"\ubd89\uc740 \uc131\uc790 \uc544\ubca8\ub860"
+        return s.encounter == 1   ? L"\uc2b5\uaca9\ub300\uc7a5"
+               : s.encounter == 2 ? L"\ubd89\uc740 \uc131\uc790 \uc544\ubca8\ub860"
                : s.encounter == 3 ? L"\ucd5c\ucd08\uc758 \uacc4\uc2b9\uc790 \uc5d0\ub179"
                                   : L"\uace1\ucc3d\uc758 \ud30c\uc218\uafbc";
     }
@@ -238,8 +359,13 @@ namespace LevelOne
 
     inline float EnemyMaxHealth(const Session& s, int kind)
     {
-        const float base = kind == Boss ? 240.f : kind == Runner ? 36.f : kind == Archer ? 60.f : 48.f;
-        return base * EnemyStrength(s) + (kind == Boss ? 0.f : std::min(20.f, s.elapsed * .08f));
+        if (kind == Boss)
+        {
+            const float base = s.encounter == 1 ? 288.f : 360.f;
+            return std::min(9500.f, base * EnemyStrength(s));
+        }
+        const float base = kind == Runner ? 36.f : kind == Archer ? 60.f : 48.f;
+        return base * EnemyStrength(s) + std::min(20.f, s.elapsed * .08f);
     }
 
     inline void RebalanceLegacyEnemies(Session& s)
@@ -573,17 +699,51 @@ namespace LevelOne
         }
     }
 
+    inline void ExecuteBossPattern(Session& s, const Enemy& enemy)
+    {
+        const auto pattern = CurrentBossPattern(enemy, s.encounter);
+        if (pattern == BossPattern::Slam)
+        {
+            if (Distance(s.p, enemy.aim) <= BossSlamRadius)
+            {
+                Hurt(s, MaxHealth(s) * .24f);
+            }
+            s.effects.push_back({enemy.aim, .4f, false});
+            return;
+        }
+        if (pattern == BossPattern::Sweep || pattern == BossPattern::Quake)
+        {
+            if (BossAreaHits(enemy, pattern, s.p))
+            {
+                Hurt(s, MaxHealth(s) * (pattern == BossPattern::Sweep ? .21f : .22f));
+            }
+            return;
+        }
+
+        const bool volley = pattern == BossPattern::Volley;
+        const float damage = MaxHealth(s) * (volley ? .13f : .17f);
+        for (int shot = 0; shot < BossProjectileCount(pattern); ++shot)
+        {
+            const auto direction = BossProjectileDirection(enemy, pattern, shot);
+            const Point target(enemy.p.x + direction.x, enemy.p.y + direction.y);
+            Shoot(s, enemy.p, target, true, damage, BossProjectileRange(pattern), volley ? 315.f : 215.f);
+        }
+    }
+
     inline void Kill(Session& s, Enemy& enemy)
     {
         ++s.kills;
         AddDrop(s, enemy.p, Soul, enemy.kind == Boss ? 10 : 1);
         if (enemy.kind == Boss)
         {
+            if (s.encounter != 1 || !s.completedOnce)
+            {
+                AddDrop(s, enemy.p, Weapon, 2);
+            }
             s.bossState = 3;
             s.phase = Cleared;
             s.completedOnce = true;
             s.magnetTimer = 30;
-            AddDrop(s, enemy.p, Weapon, 2);
             AddDrop(s, enemy.p, Healing, 2);
             Notice(s, std::wstring(BossName(s)) + L"\uc744 \uc4f0\ub7ec\ub728\ub838\ub2e4.");
         }
@@ -730,18 +890,11 @@ namespace LevelOne
                 }
             }
         }
-        if (s.encounter == 1 && s.elapsed >= 45)
+        if (s.encounter == 1 && s.elapsed >= RaidTimeLimit)
         {
             s.invulnerable = 0;
             Hurt(s, MaxHealth(s), false);
             return;
-        }
-        if (s.encounter == 1 && s.elapsed >= 30 && s.elapsed - dt < 30)
-        {
-            Notice(
-                s,
-                L"\uc131\ubb38\uc774 \ubb34\ub108\uc84c\ub2e4. \ub4a4\ud3b8\uc5d0\uc11c \ub610 \ub2e4\ub978 \uc2b5\uaca9\ub300\uac00 \ubc00\ub824\uc628\ub2e4."
-            );
         }
         s.supportTimer = std::max(0.f, s.supportTimer - dt);
         if (s.encounter == 3 && s.allies > 0 && s.supportTimer <= 0)
@@ -774,10 +927,11 @@ namespace LevelOne
         }
 
         s.spawnTimer -= dt;
-        if (s.spawnTimer <= 0 && s.enemies.size() < 36)
+        const bool bossActive = s.bossState == 2;
+        if (s.spawnTimer <= 0 && s.enemies.size() < (bossActive ? 12u : 36u))
         {
             s.spawnTimer =
-                s.bossState == 2 ? std::max(1.f, 4.f - s.opponents * .3f) : std::max(0.75f, 2.0f - s.elapsed * 0.009f);
+                bossActive ? std::max(2.5f, 5.f - s.opponents * .3f) : std::max(0.75f, 2.0f - s.elapsed * 0.009f);
             for (int tries = 0; tries < 80; ++tries)
             {
                 int cell = 1 + s.random() % (CellCount - 2);
@@ -806,15 +960,20 @@ namespace LevelOne
             }
         }
 
-        if (s.encounter == 0 && s.bossState == 0 && s.kills >= KillGoal && s.souls >= SoulGoal && s.upgrades > 0 &&
-            s.level >= 4)
+        const bool farmingReady =
+            s.encounter == 0 && s.kills >= KillGoal && s.souls >= SoulGoal && s.upgrades > 0 && s.level >= 4;
+        const bool raidReady = s.encounter == 1 && s.elapsed >= RaidBossWarningAt;
+        if (s.bossState == 0 && (farmingReady || raidReady))
         {
             s.bossState = 1;
-            s.bossTimer = 3.0f;
-            Notice(
-                s,
-                L"\uace1\ucc3d\uc5d0\uc11c \ubb34\uac70\uc6b4 \ubc1c\uc18c\ub9ac\uac00 \ub4e4\ub9bd\ub2c8\ub2e4."
-            );
+            s.bossTimer =
+                raidReady
+                    ? std::max(
+                          0.f,
+                          std::min(BossWarningDuration, RaidBossWarningAt + BossWarningDuration - (s.elapsed - dt))
+                      )
+                    : BossWarningDuration;
+            Notice(s, std::wstring(BossName(s)) + L"\uc774 \uc811\uadfc\ud569\ub2c8\ub2e4.");
         }
         if (s.bossState == 1)
         {
@@ -823,6 +982,10 @@ namespace LevelOne
             {
                 s.bossState = 2;
                 SpawnEnemy(s, Boss, CenterOf(Center, Center + 9));
+                if (s.encounter == 1)
+                {
+                    AddDrop(s, s.p, Healing);
+                }
             }
         }
 
@@ -842,42 +1005,30 @@ namespace LevelOne
                 enemy.windup -= dt;
                 if (enemy.windup <= 0)
                 {
-                    if (enemy.kind == Boss && enemy.attack % 2 == 0)
+                    if (enemy.kind == Boss)
                     {
-                        if (Distance(s.p, enemy.aim) <= 90)
-                        {
-                            Hurt(s, 24);
-                        }
-                        s.effects.push_back({enemy.aim, 0.4f, false});
-                    }
-                    else if (enemy.kind == Boss)
-                    {
-                        for (int i = 0; i < 10; ++i)
-                        {
-                            double a = i * 6.2831853 / 10;
-                            Shoot(
-                                s,
-                                enemy.p,
-                                Point(enemy.p.x + std::cos(a), enemy.p.y + std::sin(a)),
-                                true,
-                                16,
-                                620,
-                                135
-                            );
-                        }
+                        ExecuteBossPattern(s, enemy);
                     }
                     else
                     {
                         Shoot(s, enemy.p, enemy.aim, true, 10, 430, 165);
                     }
-                    enemy.attackTimer =
-                        enemy.kind == Boss ? (enemy.health < enemy.maxHealth * 0.5f ? 1.5f : 2.8f) : 2.7f;
+                    enemy.attackTimer = enemy.kind == Boss ? (BossEnraged(enemy) ? 1.3f : 2.25f) : 2.7f;
                     ++enemy.attack;
                 }
             }
             else
             {
-                if ((enemy.kind == Boss && d < 480 || enemy.kind == Archer && d < 320) && enemy.attackTimer <= 0)
+                // Try to close the gap first, then use the next ranged pattern against a kiting player.
+                if (enemy.kind == Boss && enemy.attackTimer <= -2 && d < 320 &&
+                    d >= BossAttackRange(CurrentBossPattern(enemy, s.encounter)))
+                {
+                    ++enemy.attack;
+                }
+                if (enemy.attackTimer <= 0 &&
+                    ((enemy.kind == Boss && d < BossAttackRange(CurrentBossPattern(enemy, s.encounter)) &&
+                      ClearPath(s, enemy.p, s.p)) ||
+                     (enemy.kind == Archer && d < 320)))
                 {
                     enemy.aim = s.p;
                     if (enemy.kind == Boss && s.encounter == 3)
@@ -894,13 +1045,13 @@ namespace LevelOne
                             enemy.attack |= 1;
                         }
                     }
-                    enemy.windup = enemy.kind == Boss ? 1.2f : 0.75f;
+                    enemy.windup = enemy.kind == Boss ? BossWindup(CurrentBossPattern(enemy, s.encounter)) : .75f;
                 }
                 else if (enemy.kind != Archer || d > 190 || !ClearPath(s, enemy.p, s.p))
                 {
                     float radius = enemy.kind == Boss ? 20.0f : 12.0f;
                     Point direction = Direction(enemy.p, ChasePoint(s, enemy.p, radius));
-                    float speed = enemy.kind == Boss     ? 42.0f
+                    float speed = enemy.kind == Boss     ? (BossEnraged(enemy) ? 65.f : 50.f)
                                   : enemy.kind == Runner ? 66.0f
                                   : enemy.kind == Archer ? 35.0f
                                                          : 43.0f;
@@ -914,7 +1065,7 @@ namespace LevelOne
             }
             if (Distance(enemy.p, s.p) < (enemy.kind == Boss ? 31 : 23))
             {
-                Hurt(s, enemy.kind == Boss ? 18.0f : 9.0f);
+                Hurt(s, enemy.kind == Boss ? MaxHealth(s) * .18f : 9.f);
             }
         }
         if (s.phase == Defeated)

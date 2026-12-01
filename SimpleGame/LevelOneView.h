@@ -88,6 +88,12 @@ public:
         DrawEnemy(enemy, enemy.p);
     }
 
+    float BossWindupProgress(const LevelOne::Enemy& enemy) const
+    {
+        const auto pattern = LevelOne::CurrentBossPattern(enemy, level.encounter);
+        return std::max(0.f, std::min(1.f, 1.f - enemy.windup / LevelOne::BossWindup(pattern)));
+    }
+
     void DrawEnemy(const LevelOne::Enemy& enemy, LevelOne::Point drawPosition)
     {
         auto p = Project(drawPosition);
@@ -111,6 +117,12 @@ public:
         imported.scale = scene.zoom * (enemy.kind == LevelOne::Boss ? 1.5f : 1.f);
         imported.clip = enemy.windup > 0 ? "Attack" : "Walk";
         imported.seconds = scene.world.time;
+        if (enemy.kind == LevelOne::Boss && enemy.windup > 0)
+        {
+            imported.normalizedTime = true;
+            imported.loop = false;
+            imported.seconds = BossWindupProgress(enemy);
+        }
         imported.hitFlash = enemy.flash / LevelOne::HitFlashDuration;
         const auto direction = LevelOne::EnemyFacing(level, enemy);
         // Imported poses are keyed by yaw. Share meshes across nearly identical directions.
@@ -457,6 +469,7 @@ public:
             );
             if (enemy.windup > 0)
             {
+                // The enemy actor supplies the world origin for both points.
                 auto local = enemy;
                 local.aim = {enemy.aim.x - enemy.p.x, enemy.aim.y - enemy.p.y};
                 local.p = {};
@@ -598,15 +611,12 @@ public:
             if (enemy.kind == LevelOne::Boss)
             {
                 boss = &enemy;
+                break;
             }
         }
         if (boss)
         {
-            float bw = std::min(540.f, width - 360);
-            float bx = (width - bw) * .5f;
-            Rect(bx - 14, 108, bw + 28, 62, Color(.09f, .075f, .065f, .95f));
-            Text(bx, 115, LevelOne::BossName(level), Color(.92f, .73f, .56f), 18);
-            Bar(bx, 151, bw, boss->health / boss->maxHealth, Color(.74f, .32f, .24f));
+            DrawBossHud(*boss);
         }
         else if (level.encounter == 0)
         {
@@ -655,14 +665,7 @@ public:
         }
         if (level.encounter == 1 && level.phase == LevelOne::Fighting)
         {
-            Text(24, 112, L"\ubcc0\ubc29 \ub9c8\uc744\uc744 \uc9c0\ucf1c\ub77c", Color(.91f, .76f, .62f), 18);
-            Text(
-                24,
-                144,
-                L"\ud53c\ub09c\ubbfc\ub4e4\uc774 \uc131\ubb38 \ub4a4\ub85c \ub2ec\uc544\ub098\uace0 \uc788\ub2e4.",
-                Color(.76f, .80f, .72f),
-                14
-            );
+            DrawRaidHud(boss);
         }
         if (level.encounter == 3)
         {
@@ -747,6 +750,9 @@ public:
                 y + 110,
                 level.judgementPending
                     ? L"\ub0b4\uac00 \uc0ac\ub77c\uc9c0\uba74 \uc8fd\uc74c\uc740 \ub2e4\uc2dc \uc8fd\uc74c\uc774 \ub41c\ub2e4."
+                : level.phase == LevelOne::Defeated && level.encounter == 1 &&
+                          level.elapsed >= LevelOne::RaidTimeLimit
+                    ? L"\uc81c\ud55c\uc2dc\uac04 \uc548\uc5d0 \ubcf4\uc2a4\ub97c \uc4f0\ub7ec\ub728\ub9ac\uc9c0 \ubabb\ud588\ub2e4."
                 : level.phase == LevelOne::Defeated
                     ? (scene.world.story.ending == Story::Destroy
                            ? L"\uc774 \uc8fd\uc74c\uc5d0\uc11c \uacc4\uc2b9\uc790\ub294 \ud0dc\uc5b4\ub098\uc9c0 \uc54a\uc558\ub2e4."
@@ -811,6 +817,54 @@ public:
 private:
     std::uint64_t m_Generation = ~std::uint64_t(0);
 
+    void DrawBossHud(const LevelOne::Enemy& boss)
+    {
+        const float bw = std::min(540.f, width - 360);
+        const float bx = (width - bw) * .5f;
+        const bool enraged = LevelOne::BossEnraged(boss);
+        const Color stageColor = enraged ? Color(1, .55f, .36f) : Color(.83f, .79f, .70f);
+        std::wstring stage = enraged ? L"2\ub2e8\uacc4 \u00b7 \ubd84\ub178" : L"1\ub2e8\uacc4 \u00b7 50% \ubd84\ub178";
+        if (boss.windup > 0)
+        {
+            stage += L"   |   ";
+            stage += LevelOne::BossPatternName(LevelOne::CurrentBossPattern(boss, level.encounter));
+            stage += L" \uc900\ube44 \uc911";
+        }
+        Rect(bx - 14, 108, bw + 28, 76, Color(.09f, .075f, .065f, .95f));
+        Text(bx, 115, LevelOne::BossName(level), Color(.92f, .73f, .56f), 18);
+        Text(bx, 143, stage, stageColor, 14);
+        Bar(bx, 168, bw, boss.health / boss.maxHealth, enraged ? Color(.94f, .33f, .20f) : Color(.74f, .32f, .24f));
+        Rect(bx + bw * .5f - 1, 166, 2, 9, Color(.95f, .75f, .56f));
+    }
+
+    void DrawRaidHud(const LevelOne::Enemy* boss)
+    {
+        const float remaining = std::max(0.f, LevelOne::RaidTimeLimit - level.elapsed);
+        const Color timerColor = remaining <= 15 ? Color(1, .55f, .36f) : Color(.92f, .80f, .60f);
+        std::wstring objective = L"\uc2b5\uaca9\ub300\ub97c \ub9c9\uc544\ub77c";
+        if (level.bossState == 1)
+        {
+            const int seconds = (int)std::ceil(std::max(0.f, level.bossTimer));
+            objective = L"\ubcf4\uc2a4 \uc18c\ud658\uae4c\uc9c0 " + std::to_wstring(seconds) + L"\ucd08";
+        }
+        else if (boss)
+        {
+            objective = boss->spawnTime > 0 ? L"\ubcf4\uc2a4 \ub4f1\uc7a5 \uc911"
+                                            : L"\ubcf4\uc2a4\ub97c \uc4f0\ub7ec\ub728\ub824\ub77c";
+        }
+        Rect(14, 108, 172, 100, Color(.09f, .075f, .065f, .95f));
+        Text(24, 115, L"\ub9c8\uc744 \ubc29\uc5b4", Color(.91f, .76f, .62f), 18);
+        Text(24, 143, objective, Color(.83f, .79f, .70f), 14);
+        Text(
+            24,
+            168,
+            L"\ub0a8\uc740 \uc2dc\uac04 " + std::to_wstring((int)std::ceil(remaining)) + L"\ucd08",
+            timerColor,
+            14
+        );
+        Bar(24, 193, 152, remaining / LevelOne::RaidTimeLimit, timerColor);
+    }
+
     void DrawDrop(const LevelOne::Drop& drop)
     {
         auto p = Project(drop.p);
@@ -845,27 +899,110 @@ private:
 
     void DrawWindup(const LevelOne::Enemy& enemy)
     {
-        if (enemy.kind == LevelOne::Boss && enemy.attack % 2 == 0)
+        if (enemy.kind == LevelOne::Boss)
         {
-            Ring(enemy.aim, 90, Color(.94f, .25f, .17f, .85f), 2);
-            Ring(enemy.aim, 90 * (1 - enemy.windup / 1.2f), Color(.94f, .42f, .23f, .55f));
-        }
-        else
-        {
-            Ring(enemy.p, enemy.kind == LevelOne::Boss ? 70.f : 25.f, Color(.86f, .38f, .24f, .8f), 2);
-            if (enemy.kind == LevelOne::Archer)
+            const auto pattern = LevelOne::CurrentBossPattern(enemy, level.encounter);
+            const float progress = BossWindupProgress(enemy);
+            const Color outline(.94f, .25f, .17f, .85f);
+            const Color charge(1, .54f, .24f, .85f);
+            if (pattern == LevelOne::BossPattern::Slam)
             {
-                auto from = Project(enemy.p);
-                auto to = Project(enemy.aim);
-                scene.r.Line(
-                    (float)from.x,
-                    (float)from.y - 24 * scene.zoom,
-                    (float)to.x,
-                    (float)to.y - 24 * scene.zoom,
-                    1,
-                    Color(.88f, .35f, .26f, .45f)
-                );
+                Ring(enemy.aim, LevelOne::BossSlamRadius, outline, 2);
+                if (progress > 0)
+                {
+                    Ring(enemy.aim, LevelOne::BossSlamRadius * progress, charge, 2);
+                }
+                return;
             }
+
+            if (pattern == LevelOne::BossPattern::Sweep)
+            {
+                constexpr int segments = 32;
+                const double aim = LevelOne::BossAimAngle(enemy);
+                const double startAngle = aim - LevelOne::BossSweepHalfAngle;
+                const double arcAngle = 2 * LevelOne::BossSweepHalfAngle;
+                const float radius = LevelOne::BossSweepRadius;
+                const Color fill(.94f, .25f, .17f, .20f);
+                const auto from = Project(enemy.p);
+                const auto edge = [&](double angle)
+                {
+                    return Project({enemy.p.x + std::cos(angle) * radius, enemy.p.y + std::sin(angle) * radius});
+                };
+                const auto start = edge(startAngle);
+                auto previous = start;
+                for (int segment = 1; segment <= segments; ++segment)
+                {
+                    const auto next = edge(startAngle + arcAngle * segment / segments);
+                    scene.r.Triangle(
+                        (float)from.x,
+                        (float)from.y,
+                        (float)previous.x,
+                        (float)previous.y,
+                        (float)next.x,
+                        (float)next.y,
+                        fill,
+                        fill,
+                        fill
+                    );
+                    scene.r.Line((float)previous.x, (float)previous.y, (float)next.x, (float)next.y, 2, outline);
+                    previous = next;
+                }
+                scene.r.Line((float)from.x, (float)from.y, (float)start.x, (float)start.y, 2, outline);
+                scene.r.Line((float)from.x, (float)from.y, (float)previous.x, (float)previous.y, 2, outline);
+                if (progress > 0)
+                {
+                    const float distance = radius * progress;
+                    const auto tip =
+                        Project({enemy.p.x + std::cos(aim) * distance, enemy.p.y + std::sin(aim) * distance});
+                    scene.r.Line((float)from.x, (float)from.y, (float)tip.x, (float)tip.y, 2, charge);
+                }
+                return;
+            }
+            if (pattern == LevelOne::BossPattern::Quake)
+            {
+                const float inner = LevelOne::BossQuakeInnerRadius;
+                const float outer = LevelOne::BossQuakeOuterRadius;
+                Ring(enemy.p, inner, outline, 2);
+                Ring(enemy.p, outer, outline, 2);
+                if (progress > 0)
+                {
+                    Ring(enemy.p, inner + (outer - inner) * progress, charge, 2);
+                }
+                return;
+            }
+
+            const auto from = Project(enemy.p);
+            const int count = LevelOne::BossProjectileCount(pattern);
+            const float range = LevelOne::BossProjectileRange(pattern);
+            for (int shot = 0; shot < count; ++shot)
+            {
+                const auto direction = LevelOne::BossProjectileDirection(enemy, pattern, shot);
+                const auto end = Project({enemy.p.x + direction.x * range, enemy.p.y + direction.y * range});
+                scene.r.Line((float)from.x, (float)from.y, (float)end.x, (float)end.y, 2, outline);
+                if (progress > 0)
+                {
+                    const auto tip =
+                        Project({enemy.p.x + direction.x * range * progress, enemy.p.y + direction.y * range * progress}
+                        );
+                    scene.r.Line((float)from.x, (float)from.y, (float)tip.x, (float)tip.y, 2, charge);
+                }
+            }
+            return;
+        }
+
+        Ring(enemy.p, 25.f, Color(.86f, .38f, .24f, .8f), 2);
+        if (enemy.kind == LevelOne::Archer)
+        {
+            auto from = Project(enemy.p);
+            auto to = Project(enemy.aim);
+            scene.r.Line(
+                (float)from.x,
+                (float)from.y - 24 * scene.zoom,
+                (float)to.x,
+                (float)to.y - 24 * scene.zoom,
+                1,
+                Color(.88f, .35f, .26f, .45f)
+            );
         }
     }
 

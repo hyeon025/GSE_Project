@@ -210,6 +210,92 @@ void CheckSuccessionAndStory()
     assert(loaded.deaths.size() == world.story.deaths.size());
 }
 
+void CheckArenaBossPatterns()
+{
+    Game::World world;
+    Story::BeginBattle(world, 123);
+    auto& raid = world.storyBattle;
+    raid.elapsed = LevelOne::RaidBossWarningAt - .05f;
+    raid.spawnTimer = 5;
+    raid.shotTimer = 1;
+    LevelOne::Update(raid, .1f, {}, false);
+    assert(raid.bossState == 1);
+    for (int i = 0; i < 31; ++i)
+    {
+        LevelOne::Update(raid, .1f, {}, false);
+    }
+    assert(raid.bossState == 2);
+    const auto boss = std::find_if(
+        raid.enemies.begin(),
+        raid.enemies.end(),
+        [](const LevelOne::Enemy& enemy)
+        {
+            return enemy.kind == LevelOne::Boss;
+        }
+    );
+    assert(boss != raid.enemies.end() && boss->maxHealth >= 288);
+
+    Game::World resumedWorld;
+    Story::BeginBattle(resumedWorld, 456);
+    auto& resumedRaid = resumedWorld.storyBattle;
+    resumedRaid.elapsed = 30;
+    LevelOne::Update(resumedRaid, .01f, {}, false);
+    assert(resumedRaid.bossState == 2);
+    assert(
+        std::count_if(
+            resumedRaid.enemies.begin(),
+            resumedRaid.enemies.end(),
+            [](const LevelOne::Enemy& enemy)
+            {
+                return enemy.kind == LevelOne::Boss;
+            }
+        ) == 1
+    );
+
+    LevelOne::Session arena;
+    LevelOne::Enemy attacker;
+    attacker.kind = LevelOne::Boss;
+    attacker.attack = 1;
+    assert(LevelOne::CurrentBossPattern(attacker, 3) == LevelOne::BossPattern::Shockwave);
+    attacker.attack = 0;
+    attacker.aim = {120, 0};
+    arena.p = {120, LevelOne::BossSlamRadius + 1};
+    LevelOne::ExecuteBossPattern(arena, attacker);
+    assert(arena.health == LevelOne::MaxHealth(arena));
+    arena.p = attacker.aim;
+    LevelOne::ExecuteBossPattern(arena, attacker);
+    assert(arena.health < LevelOne::MaxHealth(arena));
+
+    for (int attack : {1, 3})
+    {
+        attacker.attack = attack;
+        arena.projectiles.clear();
+        const auto pattern = LevelOne::CurrentBossPattern(attacker);
+        LevelOne::ExecuteBossPattern(arena, attacker);
+        assert(arena.projectiles.size() == (attack == 1 ? 5u : 10u));
+        for (size_t i = 0; i < arena.projectiles.size(); ++i)
+        {
+            const auto aim = LevelOne::BossProjectileDirection(attacker, pattern, (int)i);
+            const auto& projectile = arena.projectiles[i];
+            assert(LevelOne::Distance(aim, projectile.direction) < .0001);
+            assert(projectile.remaining == LevelOne::BossProjectileRange(pattern));
+        }
+    }
+
+    attacker.attack = 4;
+    assert(LevelOne::CurrentBossPattern(attacker) == LevelOne::BossPattern::Sweep);
+    assert(LevelOne::BossAreaHits(attacker, LevelOne::BossPattern::Sweep, {90, 0}));
+    assert(!LevelOne::BossAreaHits(attacker, LevelOne::BossPattern::Sweep, {-90, 0}));
+    assert(!LevelOne::BossAreaHits(attacker, LevelOne::BossPattern::Sweep, {0, 90}));
+    assert(!LevelOne::BossAreaHits(attacker, LevelOne::BossPattern::Sweep, {LevelOne::BossSweepRadius + 1, 0}));
+
+    attacker.attack = 6;
+    assert(LevelOne::CurrentBossPattern(attacker) == LevelOne::BossPattern::Quake);
+    assert(LevelOne::BossAreaHits(attacker, LevelOne::BossPattern::Quake, {0, 90}));
+    assert(!LevelOne::BossAreaHits(attacker, LevelOne::BossPattern::Quake, {0, LevelOne::BossQuakeInnerRadius - 1}));
+    assert(!LevelOne::BossAreaHits(attacker, LevelOne::BossPattern::Quake, {0, LevelOne::BossQuakeOuterRadius + 1}));
+}
+
 void CheckEndings()
 {
     Game::World world;
@@ -260,5 +346,6 @@ int main()
     CheckPrologueChoices();
     CheckPrologueGuidance();
     CheckSuccessionAndStory();
+    CheckArenaBossPatterns();
     CheckEndings();
 }

@@ -7,6 +7,7 @@ Distributed under the What The Hell License.
 #include <Windows.h>
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <memory>
 #include "Dependencies/GLEW/glew-2.2.0/include/GL/glew.h"
@@ -63,6 +64,8 @@ int g_MouseX = 0, g_MouseY = 0;
 bool g_Dialog = false, g_DeathConfirm = false, g_SaveBlocked = false, g_Focused = true;
 bool g_NpcEconomy = false;
 double g_Autosave = 0;
+std::unique_ptr<World> g_PendingWorldSave;
+std::future<bool> g_WorldSaveJob;
 constexpr double InteractionRange = 64;
 float g_UiScale = 1;
 std::wstring g_Toast;
@@ -214,6 +217,59 @@ void Notify(const std::wstring& s)
     }
 }
 
+void NotifySaveFailure()
+{
+    Notify(
+        L"\uc800\uc7a5\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uc800\uc7a5 \ud3f4\ub354\ub97c \ud655\uc778\ud574\uc8fc\uc138\uc694."
+    );
+}
+
+void UpdateWorldSave()
+{
+    if (g_WorldSaveJob.valid())
+    {
+        if (g_WorldSaveJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        {
+            return;
+        }
+        if (!g_WorldSaveJob.get())
+        {
+            NotifySaveFailure();
+        }
+    }
+    if (!g_PendingWorldSave)
+    {
+        return;
+    }
+
+    // Only the snapshot crosses threads. A single writer owns the save's temporary file.
+    try
+    {
+        g_WorldSaveJob = std::async(
+            std::launch::async,
+            [snapshot = std::move(g_PendingWorldSave)]
+            {
+                return Save(*snapshot);
+            }
+        );
+    }
+    catch (const std::system_error&)
+    {
+        NotifySaveFailure();
+    }
+}
+
+void QueueWorldSave()
+{
+    if (g_SaveBlocked)
+    {
+        return;
+    }
+
+    g_PendingWorldSave.reset(new World(g_World));
+    UpdateWorldSave();
+}
+
 bool Persist()
 {
     if (g_SaveBlocked)
@@ -223,11 +279,16 @@ bool Persist()
         );
         return false;
     }
+    // An explicit save supersedes queued snapshots and must follow any active write.
+    g_PendingWorldSave.reset();
+    if (g_WorldSaveJob.valid())
+    {
+        g_WorldSaveJob.wait();
+        g_WorldSaveJob = std::future<bool>();
+    }
     if (!Save(g_World))
     {
-        Notify(
-            L"\uc800\uc7a5\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uc800\uc7a5 \ud3f4\ub354\ub97c \ud655\uc778\ud574\uc8fc\uc138\uc694."
-        );
+        NotifySaveFailure();
         return false;
     }
     return true;
@@ -717,7 +778,7 @@ void Act(int action)
         g_Panel = 0;
         g_Buttons.clear();
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
-        Persist();
+        QueueWorldSave();
         return;
     }
     if (g_Panel == 3 && !InCombat())
@@ -2242,7 +2303,7 @@ void Update(float dt)
                             : level.encounter == 3 ? Story::FinalBattle
                                                    : Story::Field;
                 Die(g_World, cause);
-                Persist();
+                QueueWorldSave();
             }
             else if (level.phase == LevelOne::Cleared)
             {
@@ -2256,7 +2317,7 @@ void Update(float dt)
                     g_World.player.echo[6] += 12;
                     g_World.Record(FieldCleared);
                 }
-                Persist();
+                QueueWorldSave();
             }
         }
         return;
@@ -2379,6 +2440,7 @@ void Idle()
     float dt = (float)std::max(0.0, std::min(.05, now - g_LastTick));
     g_LastTick = now;
     g_ToastTime = std::max(0.f, g_ToastTime - dt);
+    UpdateWorldSave();
     const bool encounter = InCombat();
     Update(dt);
     UpdateAffinityFeedback(now);
@@ -2393,10 +2455,7 @@ void Idle()
     if (g_Autosave >= 15)
     {
         g_Autosave = 0;
-        if (!g_SaveBlocked)
-        {
-            Persist();
-        }
+        QueueWorldSave();
     }
     g_UpdateMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updateStart).count();
 }

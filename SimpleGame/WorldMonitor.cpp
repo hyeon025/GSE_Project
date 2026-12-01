@@ -17,6 +17,13 @@ namespace
     }
 }
 
+struct WorldMonitor::PendingSnapshot
+{
+    Game::World world;
+    unsigned long long sequence, timestamp;
+    bool paused, stopped;
+};
+
 WorldMonitor::WorldMonitor()
 {
     wchar_t base[MAX_PATH] = {};
@@ -68,8 +75,9 @@ void WorldMonitor::Publish(const Game::World& world, bool paused, bool stopped)
         return;
     }
     m_Next = now + std::chrono::seconds(1);
-    // Capture on the game thread. The worker never reads mutable gameplay data.
-    auto snapshot = Monitoring::Snapshot(world, m_Session, ++m_Sequence, Timestamp(), paused, stopped);
+    // Capture a stable copy here, then serialize it on the writer thread.
+    auto snapshot =
+        std::unique_ptr<PendingSnapshot>(new PendingSnapshot{world, ++m_Sequence, Timestamp(), paused, stopped});
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_Pending = std::move(snapshot);
@@ -82,22 +90,30 @@ void WorldMonitor::WriteLoop()
     bool failed = false;
     for (;;)
     {
-        std::string snapshot;
+        std::unique_ptr<PendingSnapshot> pending;
         {
             std::unique_lock<std::mutex> lock(m_Mutex);
             m_Ready.wait(
                 lock,
                 [this]
                 {
-                    return m_Stop || !m_Pending.empty();
+                    return m_Stop || m_Pending;
                 }
             );
-            if (m_Pending.empty() && m_Stop)
+            if (!m_Pending && m_Stop)
             {
                 return;
             }
-            snapshot.swap(m_Pending);
+            pending.swap(m_Pending);
         }
+        const auto snapshot = Monitoring::Snapshot(
+            pending->world,
+            m_Session,
+            pending->sequence,
+            pending->timestamp,
+            pending->paused,
+            pending->stopped
+        );
         auto temporary = m_Path + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
         std::ofstream out(temporary.c_str(), std::ios::binary | std::ios::trunc);
         out.write(snapshot.data(), (std::streamsize)snapshot.size());
