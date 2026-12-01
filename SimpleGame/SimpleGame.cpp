@@ -147,6 +147,7 @@ enum Action
     AffinitySort,
     AffinityVillage,
     AffinityMet,
+    WorldMapOpen,
     AvatarHairColor = 200,
     AvatarSkin = 220,
     AvatarHairShape = 240,
@@ -155,6 +156,8 @@ enum Action
     AvatarCloth = 300,
     AffinitySelect = 1000
 };
+
+constexpr int WorldMapPanel = 6;
 
 void AbilityUse(bool secondary);
 
@@ -770,9 +773,10 @@ void Act(int action)
         }
         return;
     }
-    if (action == StoryOpen && !InCombat())
+    if ((action == StoryOpen || action == WorldMapOpen) && !InCombat())
     {
-        g_Panel = g_Panel == 3 ? 0 : 3;
+        const int panel = action == StoryOpen ? 3 : WorldMapPanel;
+        g_Panel = g_Panel == panel ? 0 : panel;
         g_Dialog = g_DeathConfirm = false;
         g_Buttons.clear();
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
@@ -1416,6 +1420,74 @@ void Map(const Site* prologueSite)
     );
 }
 
+void DrawWorldMap()
+{
+    constexpr float width = 760, height = 496;
+    const float x = (UiWidth() - width) * .5f, y = (UiHeight() - height) * .5f;
+    constexpr float mapWidth = width - 40, mapHeight = height - 112;
+    const float mapX = x + 20, mapY = y + 57;
+    const float cx = mapX + mapWidth * .5f, cy = mapY + mapHeight * .5f;
+    const Color mapInk(.87f, .88f, .80f);
+    const Color playerGold(1.f, .84f, .26f);
+
+    Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
+    PaperPanel(x, y, width, height);
+    Text(x + 20, y + 16, L"\uc6d4\ub4dc \uc9c0\ub3c4", g_Ink, 22);
+    AddButton(x + width - 124, y + 14, 104, 30, L"\ub2eb\uae30  M", Close);
+    Box(mapX, mapY, mapWidth, mapHeight, Color(.18f, .24f, .21f, .94f));
+    Text(mapX + 14, mapY + 10, L"N", mapInk, 15);
+    Line(mapX + 18, mapY + 44, mapX + 18, mapY + 32, 2, mapInk);
+
+    double extent = 0;
+    for (int village = 0; village < Society::VillageCount; ++village)
+    {
+        const Vec center = VillageCenter(village);
+        extent = std::max(extent, std::max(std::abs(center.x), std::abs(center.y)));
+    }
+    const double mapScale = (mapHeight * .5f - 48) / (extent + Society::VillageRadius * .22);
+    const auto project = [&](Vec position)
+    {
+        return Vec(cx + position.x * mapScale, cy - position.y * mapScale);
+    };
+    for (int village = 0; village < Society::VillageCount; ++village)
+    {
+        const Vec world = VillageCenter(village);
+        const Vec node = project(world);
+        for (int other = village + 1; other < Society::VillageCount; ++other)
+        {
+            const Vec destination = VillageCenter(other);
+            if (Distance(world, destination) <= Society::VillageSpacing * 1.01)
+            {
+                const Vec end = project(destination);
+                Line((float)node.x, (float)node.y, (float)end.x, (float)end.y, 2, Color(.52f, .56f, .46f));
+            }
+        }
+    }
+    for (int village = 0; village < Society::VillageCount; ++village)
+    {
+        const Vec node = project(VillageCenter(village));
+        const std::wstring name = Society::VillageName(village);
+        const float labelX = (float)node.x - name.size() * 7.f;
+        Box((float)node.x - 5, (float)node.y - 5, 10, 10, mapInk);
+        Box(labelX - 3, (float)node.y + 9, name.size() * 14.f + 6, 22, Color(.14f, .19f, .17f, .95f));
+        Text(labelX, (float)node.y + 10, name, mapInk, 14);
+    }
+
+    const Vec player = project(g_World.player.p);
+    const double edge = std::max(std::abs(player.x - cx) / (mapWidth * .5f - 14),
+                                 std::abs(player.y - cy) / (mapHeight * .5f - 14));
+    // Keep the settlement layout readable even when the player travels past its bounds.
+    const float px = cx + (float)((player.x - cx) / std::max(1.0, edge));
+    const float py = cy + (float)((player.y - cy) / std::max(1.0, edge));
+    g_Renderer->Ellipse(px * g_UiScale, py * g_UiScale, 10 * g_UiScale, 10 * g_UiScale, g_Ink, g_Ink);
+    g_Renderer->Ellipse(px * g_UiScale, py * g_UiScale, 7 * g_UiScale, 7 * g_UiScale, playerGold, playerGold);
+    Box(mapX + 8, y + height - 34, 13, 13, playerGold);
+    Text(mapX + 29, y + height - 36,
+         edge > 1 ? L"\ud50c\ub808\uc774\uc5b4 \ubc29\ud5a5 \u00b7 \uc9c0\ub3c4 \ubc16" : L"\ud50c\ub808\uc774\uc5b4 \uc704\uce58", g_Ink, 15);
+    Box(mapX + 210, y + height - 34, 13, 13, mapInk);
+    Text(mapX + 231, y + height - 36, L"\ub9c8\uc744", g_Ink, 15);
+}
+
 void SidePanel()
 {
     float x = UiWidth() - 372, y = 104, w = 348, bottom = UiHeight() - 100;
@@ -1919,7 +1991,7 @@ void DrawStoryQuest()
     Text(36, 115, L"\uba54\uc778 \ud018\uc2a4\ud2b8", g_Accent, 12);
     Text(36, 137, Story::Title(stage), g_Ink, 18);
     Wrap(36, 165, QuestCardWidth - 24, Story::Objective(g_World), g_Muted, 14);
-    AddButton(36, 222, 136, 32, L"\uc5ec\uc815 \uc548\ub0b4  M", StoryOpen);
+    AddButton(36, 222, 136, 32, L"\uc5ec\uc815 \uc548\ub0b4  T", StoryOpen);
     if (Story::AvailableBattle(g_World) == 1)
     {
         AddButton(184, 222, 178, 32, L"\uc804\ud22c\uc7a5 \ub2e4\uc2dc \uc785\uc7a5", StoryBattle);
@@ -2009,7 +2081,7 @@ void DrawPrologueGuide(const Site* site)
                                        y >= 106 && y <= UiHeight() - 169;
         g_Scene->DrawQuestArrow(position, pointDownAtTarget, glfwGetTime(), g_UiScale);
     }
-    AddButton(36, 286, 100, 32, L"\uc5ec\uc815 \uc548\ub0b4 M", StoryOpen);
+    AddButton(36, 286, 100, 32, L"\uc5ec\uc815 \uc548\ub0b4 T", StoryOpen);
     if (inRange)
     {
         AddButton(142, 286, 115, 32, L"\ubaa9\ud45c \uc0b4\ud3b4\ubcf4\uae30", PrologueInspect);
@@ -2026,6 +2098,12 @@ void RenderUI()
     }
     g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
     g_Buttons.clear();
+    if (g_Panel == WorldMapPanel)
+    {
+        DrawWorldMap();
+        g_Renderer->Flush();
+        return;
+    }
     auto& p = g_World.player;
     float w = UiWidth(), h = UiHeight();
     Site prologueTarget{};
@@ -2134,6 +2212,7 @@ void RenderUI()
     {
         AddButton(300, 14, 112, 28, L"\uafb8\ubbf8\uae30", AvatarOpen);
         AddButton(424, 14, 116, 28, L"\ud638\uac10\ub3c4  H", AffinityOpen);
+        AddButton(424, 46, 116, 26, L"\uc9c0\ub3c4  M", WorldMapOpen);
     }
     AddButton(w - 446, h - 58, 124, 40, L"\uc9d5\uc870 \uc77d\uae30", CastInnate, p.stamina >= 25);
     AddButton(
@@ -2368,8 +2447,7 @@ void Update(float dt)
         const bool returningToVillage = LevelOne::ReturningToVillage(level);
         if (returningToVillage)
         {
-            level.active = false;
-            level.bossTimer = 0.f;
+            const int silver = Story::ClaimBossClearSilver(g_World);
             g_World.player.p = VillageCenter(Society::NearestVillage(g_World.player.p));
             g_Scene->cameraOverride = false;
             g_Scene->playerMotion.Stop();
@@ -2377,7 +2455,12 @@ void Update(float dt)
             std::fill(std::begin(g_Keys), std::end(g_Keys), false);
             g_Buttons.clear();
             RefreshTargets();
-            Notify(L"\ubaa8\ub4e0 \ubcf4\uc2a4 \uaca9\ud30c! \ub9c8\uc744\ub85c \ub3cc\uc544\uc654\uc2b5\ub2c8\ub2e4.", true);
+            std::wstring message = L"\ubaa8\ub4e0 \ubcf4\uc2a4 \uaca9\ud30c! \ub9c8\uc744\ub85c \ub3cc\uc544\uc654\uc2b5\ub2c8\ub2e4.";
+            if (silver > 0)
+            {
+                message += L"  \uc740\ud654 +" + std::to_wstring(silver);
+            }
+            Notify(message, true);
         }
         if (returningToVillage || fightEnded)
         {
@@ -2581,6 +2664,15 @@ void KeyDown(unsigned char key, int, int)
         Act(Close);
         return;
     }
+    if (key == 'm')
+    {
+        Act(WorldMapOpen);
+        return;
+    }
+    if (g_Panel == WorldMapPanel)
+    {
+        return;
+    }
     if (g_Dialog)
     {
         if (key >= '1' && key <= '9')
@@ -2623,7 +2715,7 @@ void KeyDown(unsigned char key, int, int)
     {
         Act(AffinityOpen);
     }
-    if (key == 'm')
+    if (key == 't')
     {
         Act(StoryOpen);
     }

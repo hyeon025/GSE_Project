@@ -620,6 +620,25 @@ namespace Story
         w.dirty = true;
     }
 
+    constexpr int BossClearSilverReward = 100;
+
+    inline int ClaimBossClearSilver(Game::World& w)
+    {
+        auto& battle = w.storyBattle;
+        if (!LevelOne::ReturningToVillage(battle))
+        {
+            return 0;
+        }
+
+        // Closing the encounter also consumes this run's reward in the same saved state.
+        battle.active = false;
+        battle.bossTimer = 0.f;
+        const int reward = std::min(BossClearSilverReward, 1000000 - w.society.gold);
+        w.society.gold += reward;
+        w.dirty = true;
+        return reward;
+    }
+
     inline void ChooseEnding(Game::World& w, int ending)
     {
         if (w.story.stage != EndingChoice || ending < Destroy || ending > Freedom ||

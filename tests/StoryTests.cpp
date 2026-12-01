@@ -428,6 +428,7 @@ void CheckBossChain()
         arena.enemies.clear();
         CollectDrops(arena, 0, true);
         assert(HasNextBoss(arena) && arena.bossTimer == NextBossDelay);
+        assert(Story::ClaimBossClearSilver(world) == 0 && arena.active);
         assert(StoryBossCleared(arena) && ActiveStoryBoss(arena) == 0);
         const auto before = arena.p;
         const float stamina = arena.stamina;
@@ -451,8 +452,11 @@ void CheckBossChain()
     assert(arena.phase == Cleared && !HasNextBoss(arena) && !Story::AdvanceBossChain(world, NextBossDelay));
     assert(StoryBossCleared(arena) && ActiveStoryBoss(arena) == 0);
     assert(ReturningToVillage(arena) && arena.bossTimer == 0.f);
-    arena.active = false;
+    const int previousSilver = world.society.gold;
+    assert(Story::ClaimBossClearSilver(world) == Story::BossClearSilverReward);
     assert(!ReturningToVillage(arena));
+    assert(Story::ClaimBossClearSilver(world) == 0);
+    assert(world.society.gold == previousSilver + Story::BossClearSilverReward);
 }
 
 void CheckEndings()
