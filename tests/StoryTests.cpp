@@ -378,6 +378,7 @@ void CheckBossGroundImpact()
 {
     using namespace LevelOne;
     Session arena;
+    arena.encounter = 1;
     arena.p = {500, 0};
     Enemy boss;
     boss.kind = Boss;
@@ -391,6 +392,8 @@ void CheckBossGroundImpact()
         ExecuteBossPattern(arena, boss);
         const auto& impact = arena.bossGroundImpact;
         assert(impact.remaining == BossGroundImpactDuration);
+        assert(boss.areaRecovery == BossAreaRecoveryDuration);
+        assert(Distance(EnemyFacing(arena, boss), Direction(boss.p, boss.aim)) == 0);
         assert(impact.pattern == CurrentBossPattern(boss, arena.encounter, arena.phaseTwo));
         assert(Distance(impact.p, boss.p) == 0 && Distance(impact.aim, boss.aim) == 0);
         assert(arena.health == MaxHealth(arena));
@@ -401,9 +404,11 @@ void CheckBossGroundImpact()
     for (const int attack : {1, 3})
     {
         boss.attack = attack;
+        boss.areaRecovery = 0.f;
         arena.projectiles.clear();
         ExecuteBossPattern(arena, boss);
         assert(!arena.projectiles.empty() && arena.bossGroundImpact.remaining == 0);
+        assert(boss.areaRecovery == 0.f);
     }
 }
 

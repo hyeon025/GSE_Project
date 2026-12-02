@@ -1856,7 +1856,7 @@
         "MAT_BOSS_Mouth",
         "MAT_BOSS_Russet_Hi"
       ],
-      "glb_file": "Prototypes/BossLineup/BOSS_RaidCaptain.glb"
+      "glb_file": "Prototypes/BossLineup/Animated/BOSS_RaidCaptain_Rigged.glb"
     },
     {
       "asset_id": "BOSS_Abelon",
@@ -1904,7 +1904,7 @@
         "MAT_BOSS_Hair2_Hi",
         "MAT_BOSS_Charcoal"
       ],
-      "glb_file": "Prototypes/BossLineup/BOSS_Abelon.glb"
+      "glb_file": "Prototypes/BossLineup/Animated/BOSS_Abelon_Rigged.glb"
     },
     {
       "asset_id": "BOSS_Enoch",
@@ -1950,7 +1950,7 @@
         "MAT_BOSS_Mouth",
         "MAT_BOSS_Charcoal_Light"
       ],
-      "glb_file": "Prototypes/BossLineup/BOSS_Enoch.glb"
+      "glb_file": "Prototypes/BossLineup/Animated/BOSS_Enoch_Rigged.glb"
     }
   ]
 }

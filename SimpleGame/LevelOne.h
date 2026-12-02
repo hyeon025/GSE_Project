@@ -26,6 +26,7 @@ namespace LevelOne
     constexpr float NextBossDelay = 3;
     constexpr float BossSlamRadius = 76;
     constexpr float BossGroundImpactDuration = .35f;
+    constexpr float BossAreaRecoveryDuration = .55f;
     constexpr float BossSweepRadius = 128;
     constexpr double BossSweepHalfAngle = .8726646259971648;
     constexpr float BossQuakeInnerRadius = 64;
@@ -106,6 +107,8 @@ namespace LevelOne
         int attack = 0;
         Point aim;
         Point movementDirection; // Derived from the last simulation step.
+        double walkDistance = 0;
+        float areaRecovery = 0;
     };
 
     enum class BossPattern
@@ -118,6 +121,11 @@ namespace LevelOne
         Crossfire,
         TwinStrike
     };
+
+    inline bool IsBossAreaPattern(BossPattern pattern)
+    {
+        return pattern != BossPattern::Volley && pattern != BossPattern::Shockwave;
+    }
 
     inline BossPattern CurrentBossPattern(const Enemy& enemy, int encounter = 0, bool phaseTwo = false)
     {
@@ -380,7 +388,7 @@ namespace LevelOne
 
     inline Point EnemyFacing(const Session& s, const Enemy& enemy)
     {
-        if (enemy.windup > 0)
+        if (enemy.windup > 0 || enemy.areaRecovery > 0)
         {
             return Direction(enemy.p, enemy.aim);
         }
@@ -828,13 +836,17 @@ namespace LevelOne
         }
     }
 
-    inline void ExecuteBossPattern(Session& s, const Enemy& enemy)
+    inline void ExecuteBossPattern(Session& s, Enemy& enemy)
     {
         const auto pattern = CurrentBossPattern(enemy, s.encounter, s.phaseTwo);
         const auto tuning = BossTuning(s.encounter);
         const float damageBase = MaxHealth(s) * tuning.damage;
-        if (pattern != BossPattern::Volley && pattern != BossPattern::Shockwave)
+        if (IsBossAreaPattern(pattern))
         {
+            if (s.encounter >= 1 && s.encounter <= 3)
+            {
+                enemy.areaRecovery = BossAreaRecoveryDuration;
+            }
             s.bossGroundImpact = {pattern, enemy.p, enemy.aim, BossGroundImpactDuration};
             const auto impact =
                 pattern == BossPattern::Slam || pattern == BossPattern::TwinStrike ? enemy.aim : enemy.p;
@@ -1123,6 +1135,7 @@ namespace LevelOne
         {
             enemy.flash = std::max(0.0f, enemy.flash - dt);
             enemy.spawnTime = std::max(0.0f, enemy.spawnTime - dt);
+            enemy.areaRecovery = std::max(0.f, enemy.areaRecovery - dt);
             enemy.movementDirection = {};
             if (enemy.spawnTime > 0 || enemy.health <= 0)
             {
@@ -1158,7 +1171,7 @@ namespace LevelOne
                     ++enemy.attack;
                 }
             }
-            else
+            else if (enemy.areaRecovery == 0)
             {
                 // Try to close the gap first, then use the next ranged pattern against a kiting player.
                 if (enemy.kind == Boss && enemy.attackTimer <= -2 && d < 320 * bossTuning.reach &&
@@ -1203,6 +1216,10 @@ namespace LevelOne
                         const Point previous = enemy.p;
                         Move(s, enemy.p, Point(direction.x * speed * dt, direction.y * speed * dt), radius);
                         enemy.movementDirection = Direction(previous, enemy.p);
+                        if (enemy.kind == Boss)
+                        {
+                            enemy.walkDistance += Distance(previous, enemy.p);
+                        }
                     }
                 }
             }

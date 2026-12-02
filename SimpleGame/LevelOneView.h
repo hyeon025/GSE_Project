@@ -107,12 +107,16 @@ public:
         {
             const char* asset;
             float healthBarHeight;
+            double walkSpeed;
+            int walkFrames;
+            int impactFrame;
+            int attackFrames;
         };
-        // Health bar heights clear the projected silhouettes at all 24 facings.
+        // Clip frame offsets are relative to the first key at Blender frame 1.
         static constexpr BossAppearance bossAppearances[] = {
-            {"BOSS_RaidCaptain", 138.f},
-            {"BOSS_Abelon", 188.f},
-            {"BOSS_Enoch", 205.f}
+            {"BOSS_RaidCaptain", 138.f, .491, 44, 34, 68},
+            {"BOSS_Abelon", 188.f, .453, 47, 38, 73},
+            {"BOSS_Enoch", 205.f, .392, 49, 43, 78}
         };
         const bool isBoss = enemy.kind == LevelOne::Boss;
         const auto* bossAppearance =
@@ -130,8 +134,43 @@ public:
         };
         imported.x = (float)p.x;
         imported.y = (float)p.y;
-        imported.scale = scene.zoom * (isBoss ? 1.5f : 1.f);
-        if (!bossAppearance)
+        constexpr float bossScale = 1.5f;
+        imported.scale = scene.zoom * (isBoss ? bossScale : 1.f);
+        if (bossAppearance)
+        {
+            imported.animationStream = static_cast<std::uint64_t>(enemy.id);
+            imported.deferAnimation = true;
+            imported.clip = "Idle";
+            imported.seconds = level.elapsed;
+
+            const auto pattern = LevelOne::CurrentBossPattern(enemy, level.encounter, level.phaseTwo);
+            const bool windingUp = enemy.windup > 0 && LevelOne::IsBossAreaPattern(pattern);
+            if (windingUp || enemy.areaRecovery > 0)
+            {
+                const double impact = bossAppearance->impactFrame;
+                const double total = bossAppearance->attackFrames;
+                const double windupProgress = windingUp ? BossWindupProgress(enemy) : 0.0;
+                const double frame = windingUp ? impact * windupProgress
+                    : impact + (total - impact) * (1.0 - enemy.areaRecovery / LevelOne::BossAreaRecoveryDuration);
+                imported.clip = "Attack";
+                imported.loop = false;
+                imported.normalizedTime = true;
+                imported.seconds = std::min(1.0, (frame + .5) / total);
+                // Draw the start and hit poses even if the asynchronous pose cache is behind.
+                imported.deferAnimation = windingUp ? windupProgress > 0.0
+                    : enemy.areaRecovery < LevelOne::BossAreaRecoveryDuration;
+                imported.priorityAnimation = true;
+            }
+            else if (enemy.movementDirection.x != 0 || enemy.movementDirection.y != 0)
+            {
+                const double stride = bossAppearance->walkSpeed * bossAppearance->walkFrames / 30.0 *
+                    imported.unitsPerMeter * bossScale;
+                imported.clip = "Walk";
+                imported.normalizedTime = true;
+                imported.seconds = std::fmod(enemy.walkDistance / stride, 1.0);
+            }
+        }
+        else
         {
             imported.deferAnimation = true;
             imported.clip = enemy.windup > 0 ? "Attack" : "Walk";
