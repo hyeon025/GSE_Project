@@ -134,6 +134,10 @@ namespace LevelOne
         {
             if (encounter != 3)
             {
+                if (encounter == 2 && !phaseTwo && enemy.attack % 8 == 2)
+                {
+                    return BossPattern::TwinStrike;
+                }
                 if (phaseTwo && enemy.attack % 8 == 0)
                 {
                     return BossPattern::TwinStrike;
@@ -156,9 +160,9 @@ namespace LevelOne
         return encounter != 3 && enemy.attack % 4 == 1 ? BossPattern::Volley : BossPattern::Shockwave;
     }
 
-    inline bool BossEnraged(const Enemy& enemy)
+    inline bool BossEnraged(const Enemy& enemy, int encounter = 0)
     {
-        return enemy.health <= enemy.maxHealth * .5f;
+        return enemy.health <= enemy.maxHealth * (encounter == 2 ? .65f : .5f);
     }
 
     inline const wchar_t* BossPatternName(BossPattern pattern)
@@ -204,19 +208,20 @@ namespace LevelOne
     struct BossDifficulty
     {
         float reach, damage, recovery;
+        float walkSpeed, enragedWalkSpeed;
     };
 
     inline BossDifficulty BossTuning(int encounter)
     {
         if (encounter == 3)
         {
-            return {1.36f, 1.40f, .80f};
+            return {1.46f, 1.50f, .66f, 64.f, 82.f};
         }
         if (encounter == 2)
         {
-            return {1.18f, 1.20f, .90f};
+            return {1.30f, 1.32f, .74f, 58.f, 75.f};
         }
-        return {1.f, 1.f, 1.f};
+        return {1.f, 1.f, 1.f, 50.f, 65.f};
     }
 
     inline float BossReachScale(int encounter)
@@ -1144,7 +1149,8 @@ namespace LevelOne
             double d = Distance(enemy.p, s.p);
             enemy.attackTimer -= dt;
             // Finish any telegraphed attack before switching to the phase-two pattern cycle.
-            if (enemy.kind == Boss && s.encounter != 3 && !s.phaseTwo && BossEnraged(enemy) && enemy.windup <= 0)
+            if (enemy.kind == Boss && s.encounter != 3 && !s.phaseTwo &&
+                BossEnraged(enemy, s.encounter) && enemy.windup <= 0)
             {
                 s.phaseTwo = true;
                 enemy.attack = 0;
@@ -1207,7 +1213,7 @@ namespace LevelOne
                 {
                     float radius = enemy.kind == Boss ? 20.0f : 12.0f;
                     Point direction = Direction(enemy.p, ChasePoint(s, enemy.p, radius));
-                    float speed = enemy.kind == Boss     ? (s.phaseTwo ? 65.f : 50.f)
+                    float speed = enemy.kind == Boss     ? (s.phaseTwo ? bossTuning.enragedWalkSpeed : bossTuning.walkSpeed)
                                   : enemy.kind == Runner ? 66.0f
                                   : enemy.kind == Archer ? 35.0f
                                                          : 43.0f;

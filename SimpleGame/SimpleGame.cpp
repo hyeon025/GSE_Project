@@ -104,6 +104,7 @@ enum Action
     CastAdjacent,
     SelectMind,
     SelectMatter,
+    UseBread,
     Repair = 20,
     Rest,
     PickHerb,
@@ -661,6 +662,27 @@ std::wstring Description()
 
 void Act(int action)
 {
+    if (action == UseBread)
+    {
+        const bool encounter = InCombat();
+        if (!g_Focused || g_Dialog || g_Panel ||
+            (encounter && (g_LevelView->paused || CurrentLevel().judgementPending ||
+                           CurrentLevel().phase != LevelOne::Fighting)))
+        {
+            return;
+        }
+        auto& player = g_World.player;
+        auto& health = encounter ? CurrentLevel().health : player.health;
+        const float maxHealth = encounter ? LevelOne::MaxHealth(CurrentLevel()) : 100.f;
+        const float restored = Game::EatBread(player, health, maxHealth);
+        if (restored > 0)
+        {
+            g_World.dirty = true;
+            Notify(L"\ube75\uc744 \uba39\uc5c8\uc2b5\ub2c8\ub2e4. \uc0dd\uba85 +" + std::to_wstring((int)std::ceil(restored)));
+            QueueWorldSave();
+        }
+        return;
+    }
     if (action == AffinityOpen && !InCombat() && g_Panel != 4)
     {
         g_Panel = g_Panel == 5 ? 0 : 5;
@@ -1265,6 +1287,7 @@ void AddButton(float x, float y, float w, float h, const std::wstring& label, in
         case Open:
         case AvatarApply:
         case HealHerb:
+        case UseBread:
         case RescueNpc:
             tone = Tone::Green;
             break;
@@ -1283,6 +1306,13 @@ void AddButton(float x, float y, float w, float h, const std::wstring& label, in
     }
     const Color ink = PixelUi::Button(Box, x, y, w, h, tone, Hover(x, y, w, h), enabled);
     Text(PixelUi::ButtonLabelX(x, w, label, 15), y + (h - 20) * .5f, label, ink, 15);
+}
+
+void DrawBreadButton(float x, float y, float health, float maxHealth)
+{
+    const auto& player = g_World.player;
+    AddButton(x, y, 150, 29, L"\ube75 \uba39\uae30  B  (" + std::to_wstring(player.bread) + L")",
+              UseBread, CanEatBread(player, health, maxHealth));
 }
 
 void IconButton(float x, float y, int action, const std::wstring& label)
@@ -1348,7 +1378,7 @@ void Map(const Site* prologueSite)
                 double sx = (ix - 24) * 12.0, sy = (iy - 24) * 12.0;
                 auto ground = IsometricView::GroundFromScreen({sx, sy});
                 Vec p(g_World.player.p.x + ground.x, g_World.player.p.y + ground.y);
-                roads[iy * 48 + ix] = Road(p) < 33;
+                roads[iy * 48 + ix] = WorldGroundRoad(p);
             }
         }
         roadCenter = g_World.player.p;
@@ -2213,6 +2243,7 @@ void RenderUI()
         AddButton(300, 14, 112, 28, L"\uafb8\ubbf8\uae30", AvatarOpen);
         AddButton(424, 14, 116, 28, L"\ud638\uac10\ub3c4  H", AffinityOpen);
         AddButton(424, 46, 116, 26, L"\uc9c0\ub3c4  M", WorldMapOpen);
+        DrawBreadButton(w - 374, 43, p.health, 100.f);
     }
     AddButton(w - 446, h - 58, 124, 40, L"\uc9d5\uc870 \uc77d\uae30", CastInnate, p.stamina >= 25);
     AddButton(
@@ -2355,6 +2386,11 @@ void Display()
                 g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
                 g_Buttons.clear();
                 g_LevelView->DrawHud(g_MouseX, g_MouseY);
+                const auto& level = CurrentLevel();
+                if (!g_LevelView->paused && !level.judgementPending && level.phase == LevelOne::Fighting)
+                {
+                    DrawBreadButton(UiWidth() - 230, 49, level.health, LevelOne::MaxHealth(level));
+                }
                 AddButton(UiWidth() - 186, 286, 160, 32, L"\uafb8\ubbf8\uae30", AvatarOpen);
             }
             else
@@ -2651,6 +2687,11 @@ void KeyDown(unsigned char key, int, int)
         return;
     }
     g_Keys[key] = true;
+    if (key == 'b')
+    {
+        Act(UseBread);
+        return;
+    }
     if (InCombat())
     {
         if (key == 27 || key == 'p')

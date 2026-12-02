@@ -1951,6 +1951,1672 @@
         "MAT_BOSS_Charcoal_Light"
       ],
       "glb_file": "Prototypes/BossLineup/Animated/BOSS_Enoch_Rigged.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Ground_Meadow",
+      "kind": "environment",
+      "slot": "VillageTerrain",
+      "index": 1,
+      "label_ko": "초지",
+      "vertices": 3066,
+      "triangles": 1044,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00987
+        ],
+        [
+          2,
+          2,
+          0.17656
+        ]
+      ],
+      "materials": [
+        "MAT_VR_meadow",
+        "MAT_VR_meadow_sun",
+        "MAT_VR_meadow_shadow",
+        "MAT_VR_grit",
+        "MAT_VR_grit_top",
+        "MAT_VR_grass_dark",
+        "MAT_VR_dry_blade",
+        "MAT_VR_grass_top"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Terrain/SM_ENV_VR_Ground_Meadow.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Ground_PackedEarth",
+      "kind": "environment",
+      "slot": "VillageTerrain",
+      "index": 2,
+      "label_ko": "다진 흙",
+      "vertices": 2776,
+      "triangles": 948,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00498
+        ],
+        [
+          2,
+          2,
+          0.0318
+        ]
+      ],
+      "materials": [
+        "MAT_VR_meadow",
+        "MAT_VR_verge_green",
+        "MAT_VR_verge_dry",
+        "MAT_VR_verge_soil",
+        "MAT_VR_earth",
+        "MAT_VR_earth_sun",
+        "MAT_VR_earth_shadow",
+        "MAT_VR_grit",
+        "MAT_VR_grit_top"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Terrain/SM_ENV_VR_Ground_PackedEarth.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Road_Crossroads",
+      "kind": "environment",
+      "slot": "VillageTerrain",
+      "index": 3,
+      "label_ko": "사거리",
+      "vertices": 2642,
+      "triangles": 894,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01257
+        ],
+        [
+          2,
+          2,
+          0.14794
+        ]
+      ],
+      "materials": [
+        "MAT_VR_meadow",
+        "MAT_VR_verge_green",
+        "MAT_VR_verge_soil",
+        "MAT_VR_verge_dry",
+        "MAT_VR_earth",
+        "MAT_VR_meadow_shadow",
+        "MAT_VR_earth_sun",
+        "MAT_VR_earth_shadow",
+        "MAT_VR_meadow_sun",
+        "MAT_VR_grit",
+        "MAT_VR_grit_top",
+        "MAT_VR_grass_dark",
+        "MAT_VR_dry_blade",
+        "MAT_VR_grass_top"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Terrain/SM_ENV_VR_Road_Crossroads.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Road_Curve",
+      "kind": "environment",
+      "slot": "VillageTerrain",
+      "index": 4,
+      "label_ko": "곡선길",
+      "vertices": 2632,
+      "triangles": 894,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00767
+        ],
+        [
+          2,
+          2,
+          0.18416
+        ]
+      ],
+      "materials": [
+        "MAT_VR_meadow",
+        "MAT_VR_verge_green",
+        "MAT_VR_verge_soil",
+        "MAT_VR_verge_dry",
+        "MAT_VR_earth",
+        "MAT_VR_meadow_sun",
+        "MAT_VR_earth_sun",
+        "MAT_VR_earth_shadow",
+        "MAT_VR_meadow_shadow",
+        "MAT_VR_grit",
+        "MAT_VR_grit_top",
+        "MAT_VR_grass_dark",
+        "MAT_VR_dry_blade",
+        "MAT_VR_grass_top"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Terrain/SM_ENV_VR_Road_Curve.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Road_StonePatch",
+      "kind": "environment",
+      "slot": "VillageTerrain",
+      "index": 5,
+      "label_ko": "길 위 돌 패치",
+      "vertices": 1344,
+      "triangles": 448,
+      "bounds_m": [
+        [
+          -0.52849,
+          -0.29306,
+          -0.01407
+        ],
+        [
+          0.47096,
+          0.29881,
+          0.04825
+        ]
+      ],
+      "materials": [
+        "MAT_VR_stone_dark",
+        "MAT_VR_stone",
+        "MAT_VR_stone_top",
+        "MAT_VR_stone_old"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Terrain/SM_ENV_VR_Road_StonePatch.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Road_Straight",
+      "kind": "environment",
+      "slot": "VillageTerrain",
+      "index": 6,
+      "label_ko": "직선길",
+      "vertices": 2870,
+      "triangles": 974,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00626
+        ],
+        [
+          2,
+          2,
+          0.16471
+        ]
+      ],
+      "materials": [
+        "MAT_VR_meadow",
+        "MAT_VR_verge_green",
+        "MAT_VR_verge_soil",
+        "MAT_VR_verge_dry",
+        "MAT_VR_earth",
+        "MAT_VR_meadow_shadow",
+        "MAT_VR_earth_sun",
+        "MAT_VR_meadow_sun",
+        "MAT_VR_earth_shadow",
+        "MAT_VR_grit",
+        "MAT_VR_grit_top",
+        "MAT_VR_grass_dark",
+        "MAT_VR_grass_top",
+        "MAT_VR_dry_blade"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Terrain/SM_ENV_VR_Road_Straight.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Road_TJunction",
+      "kind": "environment",
+      "slot": "VillageTerrain",
+      "index": 7,
+      "label_ko": "T자길",
+      "vertices": 2723,
+      "triangles": 923,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00621
+        ],
+        [
+          2,
+          2,
+          0.18235
+        ]
+      ],
+      "materials": [
+        "MAT_VR_meadow",
+        "MAT_VR_verge_green",
+        "MAT_VR_verge_soil",
+        "MAT_VR_verge_dry",
+        "MAT_VR_earth",
+        "MAT_VR_earth_shadow",
+        "MAT_VR_meadow_sun",
+        "MAT_VR_earth_sun",
+        "MAT_VR_meadow_shadow",
+        "MAT_VR_grit",
+        "MAT_VR_grit_top",
+        "MAT_VR_grass_dark",
+        "MAT_VR_dry_blade",
+        "MAT_VR_grass_top"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Terrain/SM_ENV_VR_Road_TJunction.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Barrel",
+      "kind": "environment",
+      "slot": "VillageObstacle",
+      "index": 1,
+      "label_ko": "나무통",
+      "vertices": 2052,
+      "triangles": 1180,
+      "bounds_m": [
+        [
+          -0.27951,
+          -0.2867,
+          0
+        ],
+        [
+          0.27951,
+          0.2867,
+          0.72189
+        ]
+      ],
+      "materials": [
+        "MAT_VR_IronEdge",
+        "MAT_VR_Iron",
+        "MAT_VR_WoodShadow",
+        "MAT_VR_WoodDust",
+        "MAT_VR_EndRing",
+        "MAT_VR_Wood",
+        "MAT_VR_WoodRough",
+        "MAT_VR_WoodWarm",
+        "MAT_VR_WoodLight"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Obstacles/SM_ENV_VR_Barrel.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Boulder",
+      "kind": "environment",
+      "slot": "VillageObstacle",
+      "index": 2,
+      "label_ko": "큰 바위",
+      "vertices": 348,
+      "triangles": 140,
+      "bounds_m": [
+        [
+          -0.62249,
+          -0.5003,
+          0
+        ],
+        [
+          0.62686,
+          0.5586,
+          0.88
+        ]
+      ],
+      "materials": [
+        "MAT_VR_StoneShadow",
+        "MAT_VR_Warm",
+        "MAT_VR_Slate",
+        "MAT_VR_MossShadow",
+        "MAT_VR_StoneLight",
+        "MAT_VR_MossGold",
+        "MAT_VR_Cool"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Obstacles/SM_ENV_VR_Boulder.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_BrokenFence",
+      "kind": "environment",
+      "slot": "VillageObstacle",
+      "index": 3,
+      "label_ko": "부서진 울타리",
+      "vertices": 1562,
+      "triangles": 840,
+      "bounds_m": [
+        [
+          -1.31701,
+          -0.5214,
+          0
+        ],
+        [
+          1.44524,
+          0.27749,
+          1.03504
+        ]
+      ],
+      "materials": [
+        "MAT_VR_EndRing",
+        "MAT_VR_WoodDust",
+        "MAT_VR_WoodWarm",
+        "MAT_VR_WoodShadow",
+        "MAT_VR_EndWood",
+        "MAT_VR_Nail",
+        "MAT_VR_Wood",
+        "MAT_VR_WoodRough"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Obstacles/SM_ENV_VR_BrokenFence.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_BrokenWall",
+      "kind": "environment",
+      "slot": "VillageObstacle",
+      "index": 4,
+      "label_ko": "무너진 담",
+      "vertices": 3582,
+      "triangles": 1498,
+      "bounds_m": [
+        [
+          -1.35358,
+          -0.61397,
+          0
+        ],
+        [
+          1.43007,
+          0.40508,
+          1.015
+        ]
+      ],
+      "materials": [
+        "MAT_VR_StoneShadow",
+        "MAT_VR_Stone",
+        "MAT_VR_Warm",
+        "MAT_VR_Slate",
+        "MAT_VR_MossShadow",
+        "MAT_VR_Moss",
+        "MAT_VR_StoneLight",
+        "MAT_VR_Cool",
+        "MAT_VR_MossGold"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Obstacles/SM_ENV_VR_BrokenWall.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Crate",
+      "kind": "environment",
+      "slot": "VillageObstacle",
+      "index": 5,
+      "label_ko": "나무 상자",
+      "vertices": 1976,
+      "triangles": 1108,
+      "bounds_m": [
+        [
+          -0.3505,
+          -0.34,
+          0
+        ],
+        [
+          0.3505,
+          0.34,
+          0.567
+        ]
+      ],
+      "materials": [
+        "MAT_VR_Wood",
+        "MAT_VR_WoodRough",
+        "MAT_VR_EndRing",
+        "MAT_VR_WoodShadow",
+        "MAT_VR_WoodWarm",
+        "MAT_VR_WoodDust",
+        "MAT_VR_EndWood",
+        "MAT_VR_WoodLight",
+        "MAT_VR_Nail"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Obstacles/SM_ENV_VR_Crate.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_RoadsideTimber",
+      "kind": "environment",
+      "slot": "VillageObstacle",
+      "index": 6,
+      "label_ko": "길가 목재",
+      "vertices": 1570,
+      "triangles": 1094,
+      "bounds_m": [
+        [
+          -0.81445,
+          -0.43544,
+          0
+        ],
+        [
+          0.79477,
+          0.45466,
+          0.50917
+        ]
+      ],
+      "materials": [
+        "MAT_VR_WoodRough",
+        "MAT_VR_WoodShadow",
+        "MAT_VR_WoodWarm",
+        "MAT_VR_Wood",
+        "MAT_VR_EndRing",
+        "MAT_VR_EndWood",
+        "MAT_VR_EndWoodLight",
+        "MAT_VR_WoodDust"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Obstacles/SM_ENV_VR_RoadsideTimber.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_RockCluster",
+      "kind": "environment",
+      "slot": "VillageObstacle",
+      "index": 7,
+      "label_ko": "돌무더기",
+      "vertices": 1218,
+      "triangles": 490,
+      "bounds_m": [
+        [
+          -0.61051,
+          -0.52432,
+          0
+        ],
+        [
+          0.70418,
+          0.47911,
+          0.5204
+        ]
+      ],
+      "materials": [
+        "MAT_VR_StoneShadow",
+        "MAT_VR_Warm",
+        "MAT_VR_Slate",
+        "MAT_VR_StoneLight",
+        "MAT_VR_Stone",
+        "MAT_VR_MossGold",
+        "MAT_VR_MossShadow",
+        "MAT_VR_Cool",
+        "MAT_VR_Moss"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Obstacles/SM_ENV_VR_RockCluster.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_RoadsideCamp",
+      "kind": "environment",
+      "slot": "VillageEncounter",
+      "index": 1,
+      "label_ko": "길가 야영지",
+      "vertices": 2804,
+      "triangles": 1424,
+      "bounds_m": [
+        [
+          -1.30333,
+          -1.0085,
+          -0.00294
+        ],
+        [
+          1.27665,
+          0.8925,
+          1.07297
+        ]
+      ],
+      "materials": [
+        "MAT_VR_Encounter_CanvasShadow",
+        "MAT_VR_Encounter_Wool",
+        "MAT_VR_Encounter_WoolDark",
+        "MAT_VR_Encounter_CanvasWarm",
+        "MAT_VR_Encounter_Oak",
+        "MAT_VR_Encounter_OakEdge",
+        "MAT_VR_Encounter_Ash",
+        "MAT_VR_Encounter_Charcoal",
+        "MAT_VR_Encounter_Ember",
+        "MAT_VR_Encounter_Canvas",
+        "MAT_VR_Encounter_Cord",
+        "MAT_VR_Encounter_OakDark",
+        "MAT_VR_Encounter_OakEnd",
+        "MAT_VR_Encounter_StoneSide",
+        "MAT_VR_Encounter_Stone",
+        "MAT_VR_Encounter_Moss",
+        "MAT_VR_Encounter_StoneLight"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Encounter/SM_ENV_VR_RoadsideCamp.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_SupplyCart",
+      "kind": "environment",
+      "slot": "VillageEncounter",
+      "index": 2,
+      "label_ko": "보급 수레",
+      "vertices": 7500,
+      "triangles": 3684,
+      "bounds_m": [
+        [
+          -0.81,
+          -1.47612,
+          0
+        ],
+        [
+          0.81,
+          0.8325,
+          1.02247
+        ]
+      ],
+      "materials": [
+        "MAT_VR_Encounter_Iron",
+        "MAT_VR_Encounter_Wool",
+        "MAT_VR_Encounter_OakDark",
+        "MAT_VR_Encounter_Oak",
+        "MAT_VR_Encounter_OakEdge",
+        "MAT_VR_Encounter_OakEnd",
+        "MAT_VR_Encounter_Strap",
+        "MAT_VR_Encounter_CanvasShadow",
+        "MAT_VR_Encounter_CanvasWarm",
+        "MAT_VR_Encounter_Canvas",
+        "MAT_VR_Encounter_Cord",
+        "MAT_VR_Encounter_IronWear"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Encounter/SM_ENV_VR_SupplyCart.glb"
+    },
+    {
+      "asset_id": "SM_NPC_VR_WoundedTraveler",
+      "kind": "environment",
+      "slot": "VillageEncounter",
+      "index": 3,
+      "label_ko": "부상당한 행인",
+      "vertices": 8558,
+      "triangles": 3946,
+      "bounds_m": [
+        [
+          -0.62674,
+          -0.67753,
+          0
+        ],
+        [
+          0.9007,
+          1.21408,
+          0.64029
+        ]
+      ],
+      "materials": [
+        "MAT_VR_Encounter_TravelerTeal",
+        "MAT_VR_Encounter_TravelerTrim",
+        "MAT_AOE_NPC_LeatherLight",
+        "MAT_AOE_NPC_Skin",
+        "MAT_AOE_NPC_Leather",
+        "MAT_AOE_NPC_Brass",
+        "MAT_AOE_NPC_Sole",
+        "MAT_AOE_NPC_LinenShade",
+        "MAT_AOE_NPC_Linen",
+        "MAT_AOE_NPC_Hair",
+        "MAT_AOE_NPC_HairLight",
+        "MAT_AOE_NPC_Ear",
+        "MAT_AOE_NPC_Eye",
+        "MAT_AOE_NPC_Glint",
+        "MAT_AOE_NPC_Blush",
+        "MAT_AOE_NPC_Mouth",
+        "MAT_VR_Encounter_TravelerPants",
+        "MAT_VR_Encounter_Strap",
+        "MAT_VR_Encounter_Clasp",
+        "MAT_VR_Encounter_Oak",
+        "MAT_VR_Encounter_WoundCloth",
+        "MAT_VR_Encounter_CanvasWarm"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Encounter/SM_NPC_VR_WoundedTraveler.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_AncientAltar",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 1,
+      "label_ko": "고대 제단",
+      "vertices": 5948,
+      "triangles": 3162,
+      "bounds_m": [
+        [
+          -1.44639,
+          -1.50394,
+          0
+        ],
+        [
+          1.39993,
+          1.16966,
+          1.63
+        ]
+      ],
+      "materials": [
+        "MAT_VR_sacred_iron_edge",
+        "MAT_VR_sacred_iron",
+        "MAT_VR_sacred_soot",
+        "MAT_VR_sacred_relic_dark",
+        "MAT_VR_sacred_edge",
+        "MAT_VR_sacred_deep",
+        "MAT_VR_sacred_moss",
+        "MAT_VR_sacred_ember",
+        "MAT_VR_sacred_bronze_dark",
+        "MAT_VR_sacred_bronze",
+        "MAT_VR_sacred_moss_light",
+        "MAT_VR_sacred_slate_light",
+        "MAT_VR_sacred_ash",
+        "MAT_VR_sacred_pale",
+        "MAT_VR_sacred_silt",
+        "MAT_VR_sacred_slate"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_AncientAltar.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Grass_RoadEdge",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 2,
+      "label_ko": "길가 잔디",
+      "vertices": 504,
+      "triangles": 204,
+      "bounds_m": [
+        [
+          -0.5072,
+          -0.13301,
+          -0.00207
+        ],
+        [
+          0.50517,
+          0.22813,
+          0.33147
+        ]
+      ],
+      "materials": [
+        "MAT_VR_sacred_leaf_dark",
+        "MAT_VR_sacred_leaf_olive",
+        "MAT_VR_sacred_leaf_sun",
+        "MAT_VR_sacred_wheat"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_Grass_RoadEdge.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Grass_Short",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 3,
+      "label_ko": "짧은 잔디",
+      "vertices": 216,
+      "triangles": 72,
+      "bounds_m": [
+        [
+          -0.13787,
+          -0.15307,
+          0
+        ],
+        [
+          0.19122,
+          0.12325,
+          0.20729
+        ]
+      ],
+      "materials": [
+        "MAT_VR_sacred_leaf_dark",
+        "MAT_VR_sacred_leaf_olive",
+        "MAT_VR_sacred_leaf_sun"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_Grass_Short.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Herbs",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 4,
+      "label_ko": "약초",
+      "vertices": 354,
+      "triangles": 144,
+      "bounds_m": [
+        [
+          -0.20109,
+          -0.23581,
+          -0.00291
+        ],
+        [
+          0.27347,
+          0.1916,
+          0.338
+        ]
+      ],
+      "materials": [
+        "MAT_VR_sacred_leaf_dark",
+        "MAT_VR_sacred_leaf_olive",
+        "MAT_VR_sacred_leaf_sun",
+        "MAT_VR_sacred_small_flower",
+        "MAT_VR_sacred_pollen"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_Herbs.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_RelicPedestal",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 5,
+      "label_ko": "유물 받침",
+      "vertices": 1108,
+      "triangles": 580,
+      "bounds_m": [
+        [
+          -0.60391,
+          -0.53058,
+          0
+        ],
+        [
+          0.60339,
+          0.47329,
+          0.751
+        ]
+      ],
+      "materials": [
+        "MAT_VR_sacred_bronze_dark",
+        "MAT_VR_sacred_moss_light",
+        "MAT_VR_sacred_moss",
+        "MAT_VR_sacred_ash",
+        "MAT_VR_sacred_edge",
+        "MAT_VR_sacred_deep",
+        "MAT_VR_sacred_slate_light",
+        "MAT_VR_sacred_slate",
+        "MAT_VR_sacred_pale"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_RelicPedestal.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_RelicShard",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 6,
+      "label_ko": "유물 조각",
+      "vertices": 148,
+      "triangles": 80,
+      "bounds_m": [
+        [
+          -0.1923,
+          -0.14368,
+          0
+        ],
+        [
+          0.16537,
+          0.14019,
+          0.33
+        ]
+      ],
+      "materials": [
+        "MAT_VR_sacred_bronze_dark",
+        "MAT_VR_sacred_relic_dark",
+        "MAT_VR_sacred_amber",
+        "MAT_VR_sacred_bronze"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_RelicShard.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_Road_StonePath",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 7,
+      "label_ko": "석재 보행로",
+      "vertices": 3724,
+      "triangles": 1712,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00221
+        ],
+        [
+          2,
+          2,
+          0.05825
+        ]
+      ],
+      "materials": [
+        "MAT_VR_meadow",
+        "MAT_VR_verge_green",
+        "MAT_VR_verge_soil",
+        "MAT_VR_verge_dry",
+        "MAT_VR_earth",
+        "MAT_VR_meadow_shadow",
+        "MAT_VR_earth_sun",
+        "MAT_VR_meadow_sun",
+        "MAT_VR_earth_shadow",
+        "MAT_VR_sacred_ash",
+        "MAT_VR_sacred_deep",
+        "MAT_VR_sacred_edge",
+        "MAT_VR_sacred_moss",
+        "MAT_VR_sacred_silt",
+        "MAT_VR_sacred_pale"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_Road_StonePath.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_StoneLantern",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 8,
+      "label_ko": "석등",
+      "vertices": 1164,
+      "triangles": 632,
+      "bounds_m": [
+        [
+          -0.27123,
+          -0.25001,
+          0
+        ],
+        [
+          0.27408,
+          0.25158,
+          0.819
+        ]
+      ],
+      "materials": [
+        "MAT_VR_sacred_ash",
+        "MAT_VR_sacred_deep",
+        "MAT_VR_sacred_edge",
+        "MAT_VR_sacred_moss",
+        "MAT_VR_sacred_slate",
+        "MAT_VR_sacred_slate_light",
+        "MAT_VR_sacred_iron",
+        "MAT_VR_sacred_amber",
+        "MAT_VR_sacred_ember"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_StoneLantern.glb"
+    },
+    {
+      "asset_id": "SM_ENV_VR_VillageWell",
+      "kind": "environment",
+      "slot": "VillageSacred",
+      "index": 9,
+      "label_ko": "마을 우물",
+      "vertices": 6816,
+      "triangles": 3884,
+      "bounds_m": [
+        [
+          -1.03099,
+          -1.00134,
+          -0.00203
+        ],
+        [
+          1.06099,
+          1.08491,
+          2.0505
+        ]
+      ],
+      "materials": [
+        "MAT_VR_sacred_iron_edge",
+        "MAT_VR_sacred_oak_dark",
+        "MAT_VR_sacred_rope",
+        "MAT_VR_sacred_iron",
+        "MAT_VR_sacred_oak",
+        "MAT_VR_sacred_oak_edge",
+        "MAT_VR_sacred_silt",
+        "MAT_VR_sacred_ash",
+        "MAT_VR_sacred_slate_light",
+        "MAT_VR_sacred_edge",
+        "MAT_VR_sacred_moss",
+        "MAT_VR_sacred_deep",
+        "MAT_VR_sacred_pale",
+        "MAT_VR_sacred_water",
+        "MAT_VR_sacred_water_light"
+      ],
+      "glb_file": "Prototypes/VillageRefresh/Sacred/SM_ENV_VR_VillageWell.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Chapel_Ground",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 1,
+      "label_ko": "붉은 예배당 지면",
+      "vertices": 2236,
+      "triangles": 846,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00327
+        ],
+        [
+          2,
+          2,
+          0.04151
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Chapel_land1",
+        "MAT_AR_Chapel_land2",
+        "MAT_AR_Chapel_land0",
+        "MAT_AR_Chapel_rock0",
+        "MAT_AR_Chapel_rock1",
+        "MAT_AR_Chapel_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Chapel_Ground.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Chapel_RoadCross",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 2,
+      "label_ko": "붉은 예배당 사거리",
+      "vertices": 3372,
+      "triangles": 1462,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01466
+        ],
+        [
+          2,
+          2,
+          0.03128
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Chapel_land1",
+        "MAT_AR_Chapel_verge0",
+        "MAT_AR_Chapel_verge1",
+        "MAT_AR_Chapel_road1",
+        "MAT_AR_Chapel_road0",
+        "MAT_AR_Chapel_road2",
+        "MAT_AR_Chapel_land2",
+        "MAT_AR_Chapel_land0",
+        "MAT_AR_Chapel_rock0",
+        "MAT_AR_Chapel_rock1",
+        "MAT_AR_Chapel_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Chapel_RoadCross.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Chapel_RoadCurve",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 3,
+      "label_ko": "붉은 예배당 곡선길",
+      "vertices": 2522,
+      "triangles": 1000,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.0135
+        ],
+        [
+          2,
+          2,
+          0.03463
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Chapel_land1",
+        "MAT_AR_Chapel_verge0",
+        "MAT_AR_Chapel_verge1",
+        "MAT_AR_Chapel_road1",
+        "MAT_AR_Chapel_land2",
+        "MAT_AR_Chapel_road0",
+        "MAT_AR_Chapel_road2",
+        "MAT_AR_Chapel_land0",
+        "MAT_AR_Chapel_rock0",
+        "MAT_AR_Chapel_rock1",
+        "MAT_AR_Chapel_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Chapel_RoadCurve.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Chapel_RoadStraight",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 4,
+      "label_ko": "붉은 예배당 직선길",
+      "vertices": 2884,
+      "triangles": 1198,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01444
+        ],
+        [
+          2,
+          2,
+          0.03425
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Chapel_land1",
+        "MAT_AR_Chapel_verge0",
+        "MAT_AR_Chapel_verge1",
+        "MAT_AR_Chapel_road1",
+        "MAT_AR_Chapel_road2",
+        "MAT_AR_Chapel_road0",
+        "MAT_AR_Chapel_land2",
+        "MAT_AR_Chapel_rock0",
+        "MAT_AR_Chapel_rock1",
+        "MAT_AR_Chapel_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Chapel_RoadStraight.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Chapel_RoadT",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 5,
+      "label_ko": "붉은 예배당 삼거리",
+      "vertices": 3048,
+      "triangles": 1286,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01303
+        ],
+        [
+          2,
+          2,
+          0.0337
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Chapel_land1",
+        "MAT_AR_Chapel_verge0",
+        "MAT_AR_Chapel_verge1",
+        "MAT_AR_Chapel_road1",
+        "MAT_AR_Chapel_land2",
+        "MAT_AR_Chapel_road0",
+        "MAT_AR_Chapel_road2",
+        "MAT_AR_Chapel_land0",
+        "MAT_AR_Chapel_rock0",
+        "MAT_AR_Chapel_rock1",
+        "MAT_AR_Chapel_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Chapel_RoadT.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Graveyard_Ground",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 6,
+      "label_ko": "태초의 묘지 지면",
+      "vertices": 2232,
+      "triangles": 846,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.0032
+        ],
+        [
+          2,
+          2,
+          0.04162
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Graveyard_land1",
+        "MAT_AR_Graveyard_land0",
+        "MAT_AR_Graveyard_land2",
+        "MAT_AR_Graveyard_rock0",
+        "MAT_AR_Graveyard_rock1",
+        "MAT_AR_Graveyard_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Graveyard_Ground.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Graveyard_RoadCross",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 7,
+      "label_ko": "태초의 묘지 사거리",
+      "vertices": 3170,
+      "triangles": 1352,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01518
+        ],
+        [
+          2,
+          2,
+          0.03058
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Graveyard_land1",
+        "MAT_AR_Graveyard_verge0",
+        "MAT_AR_Graveyard_verge1",
+        "MAT_AR_Graveyard_road1",
+        "MAT_AR_Graveyard_road2",
+        "MAT_AR_Graveyard_road0",
+        "MAT_AR_Graveyard_land0",
+        "MAT_AR_Graveyard_land2",
+        "MAT_AR_Graveyard_rock0",
+        "MAT_AR_Graveyard_rock1",
+        "MAT_AR_Graveyard_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Graveyard_RoadCross.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Graveyard_RoadCurve",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 8,
+      "label_ko": "태초의 묘지 곡선길",
+      "vertices": 2406,
+      "triangles": 934,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01381
+        ],
+        [
+          2,
+          2,
+          0.03312
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Graveyard_land1",
+        "MAT_AR_Graveyard_verge0",
+        "MAT_AR_Graveyard_verge1",
+        "MAT_AR_Graveyard_road1",
+        "MAT_AR_Graveyard_land0",
+        "MAT_AR_Graveyard_road0",
+        "MAT_AR_Graveyard_road2",
+        "MAT_AR_Graveyard_land2",
+        "MAT_AR_Graveyard_rock0",
+        "MAT_AR_Graveyard_rock1",
+        "MAT_AR_Graveyard_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Graveyard_RoadCurve.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Graveyard_RoadStraight",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 9,
+      "label_ko": "태초의 묘지 직선길",
+      "vertices": 2806,
+      "triangles": 1154,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01197
+        ],
+        [
+          2,
+          2,
+          0.02854
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Graveyard_land1",
+        "MAT_AR_Graveyard_verge0",
+        "MAT_AR_Graveyard_verge1",
+        "MAT_AR_Graveyard_road1",
+        "MAT_AR_Graveyard_road0",
+        "MAT_AR_Graveyard_road2",
+        "MAT_AR_Graveyard_land0",
+        "MAT_AR_Graveyard_land2",
+        "MAT_AR_Graveyard_rock0",
+        "MAT_AR_Graveyard_rock1",
+        "MAT_AR_Graveyard_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Graveyard_RoadStraight.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Graveyard_RoadT",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 10,
+      "label_ko": "태초의 묘지 삼거리",
+      "vertices": 2720,
+      "triangles": 1110,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01291
+        ],
+        [
+          2,
+          2,
+          0.03462
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Graveyard_land1",
+        "MAT_AR_Graveyard_verge0",
+        "MAT_AR_Graveyard_verge1",
+        "MAT_AR_Graveyard_road1",
+        "MAT_AR_Graveyard_land0",
+        "MAT_AR_Graveyard_road2",
+        "MAT_AR_Graveyard_road0",
+        "MAT_AR_Graveyard_land2",
+        "MAT_AR_Graveyard_rock0",
+        "MAT_AR_Graveyard_rock1",
+        "MAT_AR_Graveyard_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Graveyard_RoadT.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Raid_Ground",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 11,
+      "label_ko": "습격전 지면",
+      "vertices": 2236,
+      "triangles": 846,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.0044
+        ],
+        [
+          2,
+          2,
+          0.0417
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Raid_land1",
+        "MAT_AR_Raid_land0",
+        "MAT_AR_Raid_land2",
+        "MAT_AR_Raid_rock0",
+        "MAT_AR_Raid_rock1",
+        "MAT_AR_Raid_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Raid_Ground.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Raid_RoadCross",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 12,
+      "label_ko": "습격전 사거리",
+      "vertices": 2090,
+      "triangles": 758,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00983
+        ],
+        [
+          2,
+          2,
+          0.027
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Raid_land1",
+        "MAT_AR_Raid_verge0",
+        "MAT_AR_Raid_verge1",
+        "MAT_AR_Raid_road1",
+        "MAT_AR_Raid_land0",
+        "MAT_AR_Raid_road0",
+        "MAT_AR_Raid_road2",
+        "MAT_AR_Raid_land2",
+        "MAT_AR_Raid_rock0",
+        "MAT_AR_Raid_rock1",
+        "MAT_AR_Raid_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Raid_RoadCross.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Raid_RoadCurve",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 13,
+      "label_ko": "습격전 곡선길",
+      "vertices": 2204,
+      "triangles": 824,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.01195
+        ],
+        [
+          2,
+          2,
+          0.03627
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Raid_land1",
+        "MAT_AR_Raid_verge0",
+        "MAT_AR_Raid_verge1",
+        "MAT_AR_Raid_road1",
+        "MAT_AR_Raid_road2",
+        "MAT_AR_Raid_land0",
+        "MAT_AR_Raid_road0",
+        "MAT_AR_Raid_land2",
+        "MAT_AR_Raid_rock0",
+        "MAT_AR_Raid_rock1",
+        "MAT_AR_Raid_rock2"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Raid_RoadCurve.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Raid_RoadStraight",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 14,
+      "label_ko": "습격전 직선길",
+      "vertices": 2166,
+      "triangles": 802,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00683
+        ],
+        [
+          2,
+          2,
+          0.03581
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Raid_land1",
+        "MAT_AR_Raid_verge0",
+        "MAT_AR_Raid_verge1",
+        "MAT_AR_Raid_road1",
+        "MAT_AR_Raid_land0",
+        "MAT_AR_Raid_road0",
+        "MAT_AR_Raid_road2",
+        "MAT_AR_Raid_rock0",
+        "MAT_AR_Raid_rock1"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Raid_RoadStraight.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Raid_RoadT",
+      "kind": "environment",
+      "slot": "ArenaTerrain",
+      "index": 15,
+      "label_ko": "습격전 삼거리",
+      "vertices": 2042,
+      "triangles": 736,
+      "bounds_m": [
+        [
+          -2,
+          -2,
+          -0.00337
+        ],
+        [
+          2,
+          2,
+          0.04083
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Raid_land1",
+        "MAT_AR_Raid_verge0",
+        "MAT_AR_Raid_verge1",
+        "MAT_AR_Raid_road1",
+        "MAT_AR_Raid_road0",
+        "MAT_AR_Raid_land0",
+        "MAT_AR_Raid_road2",
+        "MAT_AR_Raid_land2",
+        "MAT_AR_Raid_rock0",
+        "MAT_AR_Raid_rock1"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Terrain/SM_ENV_AR_Raid_RoadT.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Chapel_BrokenWall",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 1,
+      "label_ko": "붉은 예배당 부서진 석벽",
+      "vertices": 2260,
+      "triangles": 1092,
+      "bounds_m": [
+        [
+          -1.09774,
+          -0.61405,
+          0
+        ],
+        [
+          1.08989,
+          0.34747,
+          0.81383
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Chapel_Shade",
+        "MAT_AR_Chapel_Stone",
+        "MAT_AR_Chapel_Edge",
+        "MAT_AR_Chapel_Warm",
+        "MAT_AR_Chapel_Moss",
+        "MAT_AR_Chapel_Red",
+        "MAT_AR_Chapel_RedEdge"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Chapel_BrokenWall.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Chapel_CrackTufts",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 2,
+      "label_ko": "붉은 예배당 포석 틈 풀",
+      "vertices": 783,
+      "triangles": 343,
+      "bounds_m": [
+        [
+          -0.45629,
+          -0.19563,
+          0
+        ],
+        [
+          0.44863,
+          0.24414,
+          0.15435
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Chapel_Green",
+        "MAT_AR_Chapel_Grass",
+        "MAT_AR_Chapel_Light",
+        "MAT_AR_Chapel_Dry",
+        "MAT_AR_Chapel_Shade",
+        "MAT_AR_Chapel_Moss",
+        "MAT_AR_Chapel_Edge"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Chapel_CrackTufts.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Chapel_FallenColumn",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 3,
+      "label_ko": "붉은 예배당 쓰러진 기둥",
+      "vertices": 1248,
+      "triangles": 624,
+      "bounds_m": [
+        [
+          -1.0441,
+          -0.4606,
+          0
+        ],
+        [
+          0.97891,
+          0.56346,
+          0.58674
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Chapel_Shade",
+        "MAT_AR_Chapel_Stone",
+        "MAT_AR_Chapel_Edge",
+        "MAT_AR_Chapel_Moss",
+        "MAT_AR_Chapel_Warm",
+        "MAT_AR_Chapel_Red"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Chapel_FallenColumn.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Graveyard_AshGrass",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 4,
+      "label_ko": "태초의 묘지 잿빛 풀",
+      "vertices": 377,
+      "triangles": 145,
+      "bounds_m": [
+        [
+          -0.57934,
+          -0.295,
+          0
+        ],
+        [
+          0.65362,
+          0.23643,
+          0.23301
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Graveyard_Grass",
+        "MAT_AR_Graveyard_Light",
+        "MAT_AR_Graveyard_Green",
+        "MAT_AR_Graveyard_Dry"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Graveyard_AshGrass.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Graveyard_LeaningGrave",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 5,
+      "label_ko": "태초의 묘지 기운 묘석",
+      "vertices": 636,
+      "triangles": 316,
+      "bounds_m": [
+        [
+          -0.62114,
+          -0.41696,
+          0
+        ],
+        [
+          0.64475,
+          0.52124,
+          0.96256
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Graveyard_Shade",
+        "MAT_AR_Graveyard_Stone",
+        "MAT_AR_Graveyard_Edge",
+        "MAT_AR_Graveyard_Moss",
+        "MAT_AR_Graveyard_Cool",
+        "MAT_AR_Graveyard_Inlay"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Graveyard_LeaningGrave.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Graveyard_SlabDebris",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 6,
+      "label_ko": "태초의 묘지 판석 잔해",
+      "vertices": 1036,
+      "triangles": 514,
+      "bounds_m": [
+        [
+          -1.02404,
+          -0.60591,
+          0
+        ],
+        [
+          0.93981,
+          0.583,
+          0.46008
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Graveyard_Shade",
+        "MAT_AR_Graveyard_Stone",
+        "MAT_AR_Graveyard_Edge",
+        "MAT_AR_Graveyard_Moss",
+        "MAT_AR_Graveyard_Cool",
+        "MAT_AR_Graveyard_Inlay"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Graveyard_SlabDebris.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Raid_BrokenBarricade",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 7,
+      "label_ko": "습격전 부서진 방책",
+      "vertices": 2534,
+      "triangles": 1288,
+      "bounds_m": [
+        [
+          -1.21987,
+          -0.44486,
+          0
+        ],
+        [
+          1.2778,
+          0.39797,
+          0.94358
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Raid_Shade",
+        "MAT_AR_Raid_Edge",
+        "MAT_AR_Raid_Stone",
+        "MAT_AR_Raid_Endwood",
+        "MAT_AR_Raid_Bark",
+        "MAT_AR_Raid_Wood",
+        "MAT_AR_Raid_Rope"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Raid_BrokenBarricade.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Raid_CharredLog",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 8,
+      "label_ko": "습격전 그을린 통나무",
+      "vertices": 1096,
+      "triangles": 556,
+      "bounds_m": [
+        [
+          -0.89462,
+          -0.38818,
+          0
+        ],
+        [
+          0.91352,
+          0.49224,
+          0.45839
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Raid_Soot",
+        "MAT_AR_Raid_Char",
+        "MAT_AR_Raid_Bark",
+        "MAT_AR_Raid_Wood",
+        "MAT_AR_Raid_Shade",
+        "MAT_AR_Raid_Edge"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Raid_CharredLog.glb"
+    },
+    {
+      "asset_id": "SM_ENV_AR_Raid_TrampledGrass",
+      "kind": "environment",
+      "slot": "ArenaDressing",
+      "index": 9,
+      "label_ko": "습격전 밟힌 잔디",
+      "vertices": 416,
+      "triangles": 160,
+      "bounds_m": [
+        [
+          -0.55956,
+          -0.30051,
+          0
+        ],
+        [
+          0.64271,
+          0.43321,
+          0.16759
+        ]
+      ],
+      "materials": [
+        "MAT_AR_Raid_Green",
+        "MAT_AR_Raid_Dry",
+        "MAT_AR_Raid_Light",
+        "MAT_AR_Raid_Grass"
+      ],
+      "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Raid_TrampledGrass.glb"
     }
   ]
 }

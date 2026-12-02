@@ -131,6 +131,7 @@ public:
     void Line(float ax, float ay, float bx, float by, float width, Color color);
     void Text(float x, float y, const std::wstring& text, Color color, int size = 16);
     void Terrain(float cameraX, float cameraY, float zoom, bool farming = false, float seed = 0);
+    void SetTerrainProfile(float cameraX, float cameraY, float zoom, bool combat, float seed);
     void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
     void DrawSolidRectSize(float x, float y, float z, float width, float height, float r, float g, float b, float a);
 

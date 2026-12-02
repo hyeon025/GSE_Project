@@ -160,6 +160,25 @@ namespace Game
         double exploration = 0;
     };
 
+    constexpr float BreadHealing = 30.f;
+
+    inline bool CanEatBread(const Player& player, float health, float maxHealth)
+    {
+        return player.bread > 0 && health > 0 && health < maxHealth;
+    }
+
+    inline float EatBread(Player& player, float& health, float maxHealth)
+    {
+        if (!CanEatBread(player, health, maxHealth))
+        {
+            return 0.f;
+        }
+        const float restored = std::min(BreadHealing, maxHealth - health);
+        --player.bread;
+        health += restored;
+        return restored;
+    }
+
     struct World
     {
         Player player;
@@ -342,18 +361,17 @@ namespace Game
         return Vec(p.x, p.y - 38);
     }
 
-    inline double SettlementRoad(Vec p)
+    struct VillageRoads
     {
-        // Settlement centers and their road links never move. Build adjacency once;
-        // Road() is also sampled for every minimap pixel on a moving frame.
-        struct Connections
-        {
-            Vec center;
-            std::vector<Vec> neighbors;
-        };
+        Vec center;
+        std::vector<Vec> destinations;
+    };
+
+    inline const std::array<VillageRoads, Society::VillageCount>& VillageRoadNetwork()
+    {
         static const auto connections = []
         {
-            std::array<Connections, Society::VillageCount> result;
+            std::array<VillageRoads, Society::VillageCount> result;
             for (int v = 0; v < Society::VillageCount; ++v)
             {
                 auto& road = result[v];
@@ -362,15 +380,82 @@ namespace Game
                 {
                     Vec destination = VillageCenter(other);
                     if (Distance(road.center, destination) <= Society::VillageSpacing * 1.01)
-                        road.neighbors.push_back(destination);
+                        road.destinations.push_back(destination);
                 }
             }
             return result;
         }();
-        double distance = 1e10;
-        for (int v = 0; v < Society::VillageCount; ++v)
+        return connections;
+    }
+
+    constexpr int GroundTilesPerVillage = 17;
+    constexpr int VillageGroundRadius = GroundTilesPerVillage / 2;
+    constexpr double WorldGroundTileSize = Society::VillageSpacing / GroundTilesPerVillage;
+
+    inline int WorldGroundIndex(double coordinate)
+    {
+        return (int)std::floor(coordinate / WorldGroundTileSize + .5);
+    }
+
+    struct WorldGroundCell
+    {
+        int roads;
+        bool centralSquare;
+        bool mainRoad;
+    };
+
+    inline bool HasVillageGround(int column, int row)
+    {
+        for (const auto& village : VillageRoadNetwork())
         {
-            const auto& road = connections[v];
+            if (village.center.x == column * Society::VillageSpacing && village.center.y == row * Society::VillageSpacing)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    inline WorldGroundCell WorldGroundAt(int x, int y)
+    {
+        const int column = (int)std::floor((x + VillageGroundRadius) / (double)GroundTilesPerVillage);
+        const int row = (int)std::floor((y + VillageGroundRadius) / (double)GroundTilesPerVillage);
+        if (!HasVillageGround(column, row))
+        {
+            return {0, false, false};
+        }
+
+        const int localX = x - column * GroundTilesPerVillage;
+        const int localY = y - row * GroundTilesPerVillage;
+        int roads = 0;
+        if (localX % 2 == 0)
+        {
+            if (localY < VillageGroundRadius || (localX == 0 && HasVillageGround(column, row + 1))) roads |= 1;
+            if (localY > -VillageGroundRadius || (localX == 0 && HasVillageGround(column, row - 1))) roads |= 4;
+        }
+        if (localY % 2 == 0)
+        {
+            if (localX < VillageGroundRadius || (localY == 0 && HasVillageGround(column + 1, row))) roads |= 2;
+            if (localX > -VillageGroundRadius || (localY == 0 && HasVillageGround(column - 1, row))) roads |= 8;
+        }
+        return {roads, std::abs(localX) == 1 && std::abs(localY) == 1, localX == 0 || localY == 0};
+    }
+
+    inline bool WorldGroundRoad(Vec p)
+    {
+        const int x = WorldGroundIndex(p.x), y = WorldGroundIndex(p.y);
+        const int mask = WorldGroundAt(x, y).roads;
+        constexpr double halfLane = WorldGroundTileSize * 1.65 / 8;
+        const double dx = p.x - x * WorldGroundTileSize, dy = p.y - y * WorldGroundTileSize;
+        return (std::abs(dx) <= halfLane && (mask & (dy >= 0 ? 1 : 4))) ||
+               (std::abs(dy) <= halfLane && (mask & (dx >= 0 ? 2 : 8)));
+    }
+
+    inline double SettlementRoad(Vec p)
+    {
+        double distance = 1e10;
+        for (const auto& road : VillageRoadNetwork())
+        {
             Vec c = road.center;
             if (Distance(p, c) < Society::VillageRadius)
             {
@@ -380,7 +465,7 @@ namespace Game
                     std::min(std::abs(std::remainder(p.x - c.x, HouseSpacing)), std::abs(std::remainder(p.y - c.y, HouseSpacing)))
                 );
             }
-            for (const auto& destination : road.neighbors)
+            for (const auto& destination : road.destinations)
             {
                 distance = std::min(distance, SegmentDistance(p, c, destination));
             }
@@ -417,6 +502,59 @@ namespace Game
             }
         }
         return village;
+    }
+
+    struct VillageProp
+    {
+        Vec position;
+        int model;
+        float halfWidth, halfDepth, height, unitsPerMeter;
+    };
+
+    inline const std::vector<VillageProp>& VillageProps(int village)
+    {
+        static const auto layouts = []
+        {
+            const VillageProp placements[] = {
+                {{-240, -50}, 0, 11, 11, 22, 28},   // Barrel
+                {{-50, -240}, 1, 18, 16, 27, 28},   // Boulder
+                {{240, -50}, 2, 27, 10, 22, 18},    // Broken fence
+                {{50, 240}, 3, 27, 12, 22, 18},     // Broken wall
+                {{-50, 240}, 4, 11, 11, 19, 28},    // Crate
+                {{240, -240}, 5, 21, 12, 16, 24},   // Timber
+                {{-240, 240}, 6, 19, 15, 18, 26},   // Rock cluster
+                {{-240, 50}, 7, 17, 17, 34, 15},    // Well
+                {{50, -240}, 8, 8, 8, 25, 28}      // Stone lantern
+            };
+            std::array<std::vector<VillageProp>, Society::VillageCount> result;
+            for (int v = 0; v < Society::VillageCount; ++v)
+            {
+                const auto center = VillageCenter(v);
+                for (auto prop : placements)
+                {
+                    prop.position = Vec(center.x + prop.position.x, center.y + prop.position.y);
+                    if (Road(prop.position) < 32)
+                    {
+                        continue;
+                    }
+                    const int cx = Chunk(prop.position.x), cy = Chunk(prop.position.y);
+                    bool clear = true;
+                    for (int y = cy - 1; y <= cy + 1; ++y)
+                    {
+                        for (int x = cx - 1; x <= cx + 1; ++x)
+                        {
+                            clear = clear && Distance(GetSite(x, y).p, prop.position) >= 70;
+                        }
+                    }
+                    if (clear)
+                    {
+                        result[v].push_back(prop);
+                    }
+                }
+            }
+            return result;
+        }();
+        return layouts[village];
     }
 
     inline bool ObstacleUncached(int tx, int ty)
@@ -472,6 +610,17 @@ namespace Game
         for (int v = 0; v < Society::VillageCount; ++v)
         {
             Vec relative(p.x - VillageCenter(v).x, p.y - VillageCenter(v).y);
+            if (std::abs(relative.x) < 275 && std::abs(relative.y) < 275)
+            {
+                for (const auto& prop : VillageProps(v))
+                {
+                    if (std::abs(p.x - prop.position.x) < prop.halfWidth &&
+                        std::abs(p.y - prop.position.y) < prop.halfDepth)
+                    {
+                        return false;
+                    }
+                }
+            }
             if (std::abs(relative.x) < HouseExtent && std::abs(relative.y) < HouseExtent)
             {
                 int cellX = (int)std::round(relative.x / HouseSpacing + 3.5);

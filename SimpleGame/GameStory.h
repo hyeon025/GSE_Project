@@ -476,8 +476,12 @@ namespace Story
         auto& boss = battle.enemies.back();
         boss.health = boss.maxHealth = std::min(
             9500.f,
-            std::max(mode == 2 ? 900.f : 1400.f, LevelOne::Damage(battle) * (mode == 2 ? 35 : 60))
+            std::max(mode == 2 ? 1150.f : 1600.f, LevelOne::Damage(battle) * (mode == 2 ? 44 : 65))
         );
+        if (mode == 2)
+        {
+            boss.attack = 2; // Open with TwinStrike.
+        }
         if (mode == 3)
         {
             battle.allies = std::min(8, Count(w, 4));

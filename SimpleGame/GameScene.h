@@ -33,13 +33,11 @@ public:
     enum NodeKind
     {
         Root = 1,
-        TerrainNode,
         Scenery,
         Characters,
         PlayerNode,
         NpcNode,
         ObstacleNode,
-        GrassNode,
         SiteNode,
         TargetNode,
         HudNode,
@@ -50,7 +48,11 @@ public:
         HouseNode,
         AnimalNode,
         PlayerRangeNode,
-        WorldShotNode
+        WorldShotNode,
+        WorldGroundNode,
+        WorldStoneNode,
+        VillagePropNode,
+        WorldGrassNode
     };
 
     Game::Vec Project(Game::Vec p) const
@@ -449,6 +451,139 @@ public:
         );
     }
 
+    static int RoadTileVariant(int openings)
+    {
+        // North, east, south, west use bits 1, 2, 4, 8. A quarter turn rotates the mask right.
+        constexpr int roadMasks[] = {5, 6, 7, 15};
+        for (int kind = 0; kind < 4; ++kind)
+        {
+            int mask = roadMasks[kind];
+            for (int turn = 0; turn < 4; ++turn)
+            {
+                if (mask == openings)
+                {
+                    return kind * 4 + turn;
+                }
+                mask = (mask >> 1) | ((mask & 1) << 3);
+            }
+        }
+        return -1;
+    }
+
+    bool DrawGroundAsset(const char* asset, float units, int turns = 0)
+    {
+        const auto p = Project({});
+        Art::DrawRequest request;
+        request.assets = {asset};
+        request.x = (float)p.x;
+        request.y = (float)p.y;
+        request.unitsPerMeter = units;
+        request.scale = zoom;
+        request.yaw = turns * 1.57079632679f;
+        return Art::Draw(r, request);
+    }
+
+    void SyncWorldGround(ActorId scenery)
+    {
+        constexpr double tileSize = Game::WorldGroundTileSize;
+        static constexpr float units = (float)(tileSize / 4);
+        const auto bounds = IsometricView::GroundHalfExtents({tileSize * .5, tileSize * .5});
+        const double padX = bounds.x * zoom, padY = (bounds.y + 8) * zoom;
+
+        static const char* tiles[] = {
+            "SM_ENV_VR_Ground_Meadow", "SM_ENV_VR_Ground_PackedEarth", "SM_ENV_VR_Road_Straight",
+            "SM_ENV_VR_Road_Curve", "SM_ENV_VR_Road_TJunction", "SM_ENV_VR_Road_Crossroads", "SM_ENV_VR_Road_StonePath"
+        };
+        const auto right = IsometricView::GroundFromScreen({width * .5 / zoom, 0});
+        const auto down = IsometricView::GroundFromScreen({0, height * IsometricView::AnchorY / zoom});
+        const double coverX = std::abs(right.x) + std::abs(down.x);
+        const double coverY = std::abs(right.y) + std::abs(down.y);
+        const auto& origin = cameraOverride ? camera : world.player.p;
+        const int left = Game::WorldGroundIndex(origin.x - coverX) - 1;
+        const int rightmost = Game::WorldGroundIndex(origin.x + coverX) + 1;
+        const int bottom = Game::WorldGroundIndex(origin.y - coverY) - 1;
+        const int top = Game::WorldGroundIndex(origin.y + coverY) + 1;
+
+        for (int iy = bottom; iy <= top; ++iy)
+        {
+            for (int ix = left; ix <= rightmost; ++ix)
+            {
+                const Game::Vec position(ix * tileSize, iy * tileSize);
+                const auto screen = Project(position);
+                if (screen.x < -padX || screen.x > width + padX || screen.y < -padY || screen.y > height + padY)
+                {
+                    continue;
+                }
+                const auto cell = Game::WorldGroundAt(ix, iy);
+                const int road = cell.roads ? RoadTileVariant(cell.roads) : -1;
+                const bool straight = road >= 0 && road < 4;
+                const bool stonePath = straight && cell.mainRoad;
+                const int type = stonePath ? 24 + road % 4 : road >= 0 ? 8 + road : cell.centralSquare ? 4 : 0;
+                auto& ground = Place(graph, {WorldGroundNode, ix, iy}, scenery, position, type,
+                    [this](int kind)
+                    {
+                        DrawGroundAsset(tiles[kind / 4], units, kind % 4);
+                    }, ActorLayer::Ground);
+                // Group adjacent draws of the same mesh without changing the ground/prop layer order.
+                ground.order = type - 30;
+
+                const unsigned seed = Game::Hash(ix, iy, 100);
+                if (type >= 8 && !stonePath && seed % 9 == 0)
+                {
+                    auto& stones = Place(graph, {WorldStoneNode, ix, iy}, scenery, position, 0,
+                        [this](int)
+                        {
+                            DrawGroundAsset("SM_ENV_VR_Road_StonePatch", units);
+                        }, ActorLayer::Ground);
+                    stones.order = -1;
+                }
+
+                if ((straight || type == 0) && (cell.mainRoad || seed % 3 == 0))
+                {
+                    auto tuft = position;
+                    const double side = seed & 1u ? 33.0 : -33.0;
+                    if (straight && road % 2 != 0) tuft.y += side;
+                    else tuft.x += side;
+                    Place(graph, {WorldGrassNode, ix, iy}, scenery, tuft, straight ? 1 + road % 2 : 0,
+                        [this](int kind)
+                        {
+                            DrawGroundAsset(kind ? "SM_ENV_VR_Grass_RoadEdge" : "SM_ENV_VR_Grass_Short",
+                                            24.f, kind == 1 ? 1 : 0);
+                        }, ActorLayer::Ground);
+                }
+            }
+        }
+    }
+
+    void SyncVillageProps(ActorId scenery, int village)
+    {
+        static const char* models[] = {
+            "SM_ENV_VR_Barrel", "SM_ENV_VR_Boulder", "SM_ENV_VR_BrokenFence", "SM_ENV_VR_BrokenWall",
+            "SM_ENV_VR_Crate", "SM_ENV_VR_RoadsideTimber", "SM_ENV_VR_RockCluster",
+            "SM_ENV_VR_VillageWell", "SM_ENV_VR_StoneLantern"
+        };
+        for (const auto& prop : Game::VillageProps(village))
+        {
+            const auto screen = Project(prop.position);
+            if (screen.x < -90 || screen.x > width + 90 || screen.y < -50 || screen.y > height + 100)
+            {
+                continue;
+            }
+            auto& actor = Place(graph, {VillagePropNode, village, prop.model}, scenery, prop.position, prop,
+                [this](const Game::VillageProp& data)
+                {
+                    const auto p = Project({});
+                    const auto bounds = IsometricView::GroundHalfExtents({data.halfWidth, data.halfDepth});
+                    const float opacity = SceneryOpacity(p, (float)bounds.x, data.height + (float)bounds.y, (float)bounds.y);
+                    if (!Art::Environment(r, models[data.model], (float)p.x, (float)p.y, zoom, data.unitsPerMeter, opacity, true))
+                    {
+                        Rock((float)p.x, (float)p.y, .7f, data.model + 19, opacity);
+                    }
+                });
+            actor.depthOffset = RegisterBuildingFootprint(screen, {prop.halfWidth, prop.halfDepth});
+        }
+    }
+
     void SyncVillages(ActorId scenery)
     {
         m_BuildingFootprints.clear();
@@ -459,6 +594,7 @@ public:
             {
                 continue;
             }
+            SyncVillageProps(scenery, village);
             Place(
                 graph,
                 {VillageNode, village},
@@ -468,24 +604,6 @@ public:
                 [this](int v)
                 {
                     auto p = Project({});
-                    r.Ellipse(
-                        (float)p.x,
-                        (float)p.y,
-                        (float)Society::VillageRadius * zoom,
-                        (float)Society::VillageRadius * IsometricView::GroundDepth * zoom,
-                        Color(.34f, .36f, .31f, .78f),
-                        Color(.25f, .31f, .27f, 0)
-                    );
-                    auto hunt = Project(Game::Vec(190, -190));
-                    auto shrine = Project(Game::Vec(-135, 135));
-                    r.Line(
-                        (float)hunt.x,
-                        (float)hunt.y,
-                        (float)shrine.x,
-                        (float)shrine.y,
-                        18 * zoom,
-                        Color(.38f, .38f, .32f, .65f)
-                    );
                     r.Text(
                         (float)p.x - 38 * zoom,
                         (float)p.y + 35 * zoom,
@@ -584,6 +702,10 @@ public:
                                 Color(.47f, .40f, .33f),
                                 Color(.40f, .33f, .27f),
                                 Color(.30f, .27f, .24f));
+                        }
+                        else if (Art::Environment(r, "SM_ENV_VR_AncientAltar", x, y, zoom, 24, 1, true))
+                        {
+                            DrawAltarFlame(24.f);
                         }
                         else
                         {
@@ -942,13 +1064,27 @@ public:
         {
             return;
         }
-        Oval(x, y, 0, 0, 55, 22, Color(.90f, .46f, .15f, .18f), Color(.8f, .4f, .1f, 0));
+        FireFlame(x, y);
+    }
+
+    void FireFlame(float x, float y, float size = 1)
+    {
+        Oval(x, y, 0, 0, 55 * size, 22 * size, Color(.90f, .46f, .15f, .18f), Color(.8f, .4f, .1f, 0));
         for (int i = 0; i < 5; ++i)
         {
             float flicker = (float)std::sin(world.time * 7 + i * 2) * 3;
             float dx = (i - 2) * 3.f;
-            Oval(x, y, dx, -9 - flicker, 5, 12 + flicker, Color(5.0f, 2.8f, .65f, .9f), Color(.9f, .24f, .04f, 0));
+            Oval(x, y, dx * size, (-9 - flicker) * size, 5 * size, (12 + flicker) * size,
+                 Color(5.0f, 2.8f, .65f, .9f), Color(.9f, .24f, .04f, 0));
         }
+    }
+
+    void DrawAltarFlame(float unitsPerMeter)
+    {
+        // EmberBowl center and ember surface in the altar GLB are (0, .86, .05).
+        const auto bowl = Project({0, -.05 * unitsPerMeter});
+        const float height = .86f * unitsPerMeter * IsometricView::HeightScale * zoom;
+        FireFlame((float)bowl.x, (float)bowl.y - height, unitsPerMeter / 56.f);
     }
 
     void DrawSite(const Game::Site& site)
@@ -960,6 +1096,15 @@ public:
         switch (site.kind)
         {
             case Game::Camp:
+                if (Art::Environment(r, "SM_ENV_VR_RoadsideCamp", x, y, zoom, 32, 1, true))
+                {
+                    if (state.stage > 0)
+                    {
+                        const auto hearth = Project({.76 * 32, -.275 * 32});
+                        FireFlame((float)hearth.x, (float)hearth.y);
+                    }
+                    break;
+                }
                 Tri(x,
                     y,
                     18,
@@ -991,7 +1136,7 @@ public:
                 {
                     Person(site.p, site.ability, false, 1);
                 }
-                else
+                else if (!Art::Environment(r, "SM_NPC_VR_WoundedTraveler", x, y, zoom, 30, 1, true))
                 {
                     Oval(x, y, 0, -3, 18, 6, Color(.24f, .29f, .28f), Color(.14f, .18f, .17f));
                     Oval(x, y, -12, -8, 5, 6, Color(.62f, .48f, .38f), Color(.31f, .30f, .25f));
@@ -1000,6 +1145,10 @@ public:
                 }
                 break;
             case Game::Herb:
+                if (world.time >= state.readyAt && Art::Environment(r, "SM_ENV_VR_Herbs", x, y, zoom, 45))
+                {
+                    break;
+                }
                 for (int i = 0; i < 11; ++i)
                 {
                     float dx = (i - 5) * 2.4f, h = 5 + (i * 7 % 13);
@@ -1012,6 +1161,14 @@ public:
                 }
                 break;
             case Game::Cache:
+                if (Art::Environment(r, "SM_ENV_VR_SupplyCart", x, y, zoom, 32, 1, true))
+                {
+                    if (state.stage == 0)
+                    {
+                        Oval(x, y, 0, -32, 5, 4, Color(1.1f, .94f, .57f, .9f), Color(.54f, .51f, .40f, 0));
+                    }
+                    break;
+                }
                 Oval(x, y, -17, -9, 9, 11, Color(.14f, .16f, .15f), Color(.37f, .34f, .27f));
                 Oval(x, y, -17, -9, 6, 8, Color(.20f, .24f, .21f), Color(.22f, .24f, .20f));
                 Stroke(x, y, -17, -18, -17, 0, 1.4f, Color(.47f, .43f, .32f));
@@ -1027,6 +1184,18 @@ public:
                 }
                 break;
             case Game::Relic:
+                if (Art::Environment(r, "SM_ENV_VR_RelicPedestal", x, y, zoom, 28, 1, true))
+                {
+                    if (state.stage == 0)
+                    {
+                        const float top = y - .75f * 28 * IsometricView::HeightScale * zoom;
+                        if (!Art::Environment(r, "SM_ENV_VR_RelicShard", x, top, zoom, 30, 1, true))
+                        {
+                            Oval(x, top, 0, -4, 3, 5, Color(1.4f, 1.7f, 1.2f, .9f), Color(.5f, .6f, .5f, 0));
+                        }
+                    }
+                    break;
+                }
                 Wall(x - 10 * zoom, y, 21);
                 Rock(x + 24 * zoom, y + 8 * zoom, .8f, 71);
                 Stroke(x, y, -6, -26, 0, -18, 1, Color(.64f, .65f, .57f));
@@ -1037,6 +1206,14 @@ public:
                 }
                 break;
             case Game::Shrine:
+                if (Art::Environment(r, "SM_ENV_VR_AncientAltar", x, y, zoom, 28, 1, true))
+                {
+                    if (state.stage > 0)
+                    {
+                        DrawAltarFlame(28.f);
+                    }
+                    break;
+                }
                 Wall(x - 22 * zoom, y, 7);
                 Wall(x + 22 * zoom, y, 9);
                 Tri(x,
@@ -1075,12 +1252,8 @@ public:
         graph.BeginSync();
         auto root = graph.Group({Root}).Id();
         auto scenery = graph.Group({Scenery}, root).Id();
-        auto& terrain = graph.GetOrCreate<CallbackActor>({TerrainNode}, root);
-        terrain.layer = ActorLayer::Background;
-        terrain.draw = [this](const ActorTransform&)
-        {
-            r.Terrain((float)world.player.p.x, (float)world.player.p.y, zoom);
-        };
+        r.SetTerrainProfile((float)world.player.p.x, (float)world.player.p.y, zoom, false, 0.f);
+        SyncWorldGround(scenery);
         SyncVillages(scenery);
         SyncCharacters();
         Place(graph,{PlayerRangeNode},root,world.player.p,WorldCombat::Range(world),
@@ -1165,31 +1338,6 @@ public:
                     );
                     obstacle.depthOffset =
                         (seed / 101) % 3 == 2 ? IsometricView::GroundHalfExtents({20, 6}).y * zoom : 0;
-                }
-                else if (Game::Road(position) > 55 && !Game::SettlementClearing(position))
-                {
-                    unsigned seed = Game::Hash(x, y, 29);
-                    if (seed % 100 >= 62)
-                    {
-                        continue;
-                    }
-                    Game::Vec tuft(position.x + (int)(seed / 100 % 23) - 11, position.y + (int)(seed / 2300 % 23) - 11);
-                    if (Game::Road(tuft) < 45 || Game::SettlementClearing(tuft))
-                    {
-                        continue;
-                    }
-                    Place(
-                        graph,
-                        {GrassNode, x, y},
-                        scenery,
-                        tuft,
-                        seed,
-                        [this](unsigned seed)
-                        {
-                            Grass(seed);
-                        },
-                        ActorLayer::Ground
-                    );
                 }
             }
         }

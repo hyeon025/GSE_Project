@@ -307,7 +307,8 @@ public:
         BossWarningNode,
         WindupNode,
         LevelFlashNode,
-        BossGroundImpactNode
+        BossGroundImpactNode,
+        ArenaTileNode
     };
 
     void EnsureSession()
@@ -354,6 +355,92 @@ public:
         }
     }
 
+    struct ArenaTheme
+    {
+        const char* tiles[5]; // Ground, straight, curve, T-junction, crossroads.
+        const char* grass;
+        const char* obstacles[2];
+        float obstacleUnits[2];
+    };
+
+    const ArenaTheme* Theme() const
+    {
+        static const ArenaTheme themes[] = {
+            {{"SM_ENV_AR_Raid_Ground", "SM_ENV_AR_Raid_RoadStraight", "SM_ENV_AR_Raid_RoadCurve",
+              "SM_ENV_AR_Raid_RoadT", "SM_ENV_AR_Raid_RoadCross"},
+             "SM_ENV_AR_Raid_TrampledGrass",
+             {"SM_ENV_AR_Raid_BrokenBarricade", "SM_ENV_AR_Raid_CharredLog"}, {18.f, 25.f}},
+            {{"SM_ENV_AR_Chapel_Ground", "SM_ENV_AR_Chapel_RoadStraight", "SM_ENV_AR_Chapel_RoadCurve",
+              "SM_ENV_AR_Chapel_RoadT", "SM_ENV_AR_Chapel_RoadCross"},
+             "SM_ENV_AR_Chapel_CrackTufts",
+             {"SM_ENV_AR_Chapel_BrokenWall", "SM_ENV_AR_Chapel_FallenColumn"}, {21.f, 22.f}},
+            {{"SM_ENV_AR_Graveyard_Ground", "SM_ENV_AR_Graveyard_RoadStraight", "SM_ENV_AR_Graveyard_RoadCurve",
+              "SM_ENV_AR_Graveyard_RoadT", "SM_ENV_AR_Graveyard_RoadCross"},
+             "SM_ENV_AR_Graveyard_AshGrass",
+             {"SM_ENV_AR_Graveyard_LeaningGrave", "SM_ENV_AR_Graveyard_SlabDebris"}, {28.f, 22.f}}
+        };
+        return level.encounter >= 1 && level.encounter <= 3 ? &themes[level.encounter - 1] : nullptr;
+    }
+
+    void SyncArenaTiles(ActorId scenery)
+    {
+        constexpr int extent = 5;
+        constexpr int ring = 3;
+        constexpr float tileSize = LevelOne::CellSize * 3;
+        static constexpr float units = tileSize / 4;
+        const auto bounds = IsometricView::GroundHalfExtents({tileSize * .5, tileSize * .5});
+        const double padX = bounds.x * scene.zoom, padY = (bounds.y + 4) * scene.zoom;
+        for (int y = -extent; y <= extent; ++y)
+        {
+            for (int x = -extent; x <= extent; ++x)
+            {
+                const LevelOne::Point position(x * tileSize, y * tileSize);
+                const auto p = Project(position);
+                if (p.x < -padX || p.x > scene.width + padX || p.y < -padY || p.y > scene.height + padY)
+                {
+                    continue;
+                }
+                int openings = 0;
+                if ((x == 0 || std::abs(x) == ring) && std::abs(y) <= ring)
+                {
+                    if (y < ring) openings |= 1;
+                    if (y > -ring) openings |= 4;
+                }
+                if ((y == 0 || std::abs(y) == ring) && std::abs(x) <= ring)
+                {
+                    if (x < ring) openings |= 2;
+                    if (x > -ring) openings |= 8;
+                }
+                const int variant = GameScene::RoadTileVariant(openings) + 1;
+                auto& tile = Place({ArenaTileNode, x, y}, scenery, position, variant,
+                    [this](int type)
+                    {
+                        // Read the current theme on each draw because the boss chain keeps the same scene graph.
+                        const auto* theme = Theme();
+                        if (!theme) return;
+                        const int road = type - 1;
+                        scene.DrawGroundAsset(theme->tiles[type ? 1 + road / 4 : 0], units, type ? road % 4 : 0);
+                    }, ActorLayer::Ground);
+                tile.order = variant - 25;
+            }
+        }
+    }
+
+    void DrawArenaBlock(int x, int y)
+    {
+        if (const auto* theme = Theme())
+        {
+            const unsigned seed = Game::Hash(x, y, level.seed);
+            const int model = seed % 2;
+            // Both variants fit the existing 48-unit blocked cell at all quarter turns.
+            if (scene.DrawGroundAsset(theme->obstacles[model], theme->obstacleUnits[model], (seed / 2) % 4))
+            {
+                return;
+            }
+        }
+        Block(x, y);
+    }
+
     void DrawWorld()
     {
         EnsureSession();
@@ -372,6 +459,11 @@ public:
         {
             scene.r.Terrain((float)level.p.x, (float)level.p.y, scene.zoom, true, (float)(level.seed % 10000));
         };
+        const bool themedArena = Theme() != nullptr;
+        if (themedArena)
+        {
+            SyncArenaTiles(scenery);
+        }
         if (level.encounter == 3)
         {
             for (size_t i = 0; i < level.memories.size(); ++i)
@@ -450,7 +542,7 @@ public:
                         std::make_pair(x, y),
                         [this](const std::pair<int, int>& tile)
                         {
-                            Block(tile.first, tile.second);
+                            DrawArenaBlock(tile.first, tile.second);
                         }
                     );
                     block.depthOffset =
@@ -458,7 +550,7 @@ public:
                         scene.zoom;
                 }
                 else if ((std::abs(x - LevelOne::Center) > 2 && std::abs(y - LevelOne::Center) > 2) &&
-                         Game::Hash(x, y, level.seed) % 100 < 55)
+                         Game::Hash(x, y, level.seed) % 100 < (themedArena ? 22u : 55u))
                 {
                     unsigned seed = Game::Hash(x, y, level.seed);
                     center.x += (int)(seed / 100 % 21) - 10;
@@ -470,7 +562,11 @@ public:
                         seed,
                         [this](unsigned seed)
                         {
-                            scene.Grass(seed);
+                            const auto* theme = Theme();
+                            if (!theme || !scene.DrawGroundAsset(theme->grass, 23.f, (seed / 13) % 4))
+                            {
+                                scene.Grass(seed);
+                            }
                         },
                         ActorLayer::Ground
                     );

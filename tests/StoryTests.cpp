@@ -372,6 +372,13 @@ void CheckBossRanks()
     assert(!BossAreaHits(boss, BossPattern::Sweep, nearEdge, 1));
     assert(BossAreaHits(boss, BossPattern::Sweep, nearEdge, 2));
     assert(BossAreaHits(boss, BossPattern::Sweep, nearEdge, 3));
+
+    boss.health = boss.maxHealth * .60f;
+    assert(!BossEnraged(boss, 1) && BossEnraged(boss, 2));
+    assert(BossTuning(1).recovery > BossTuning(2).recovery);
+    assert(BossTuning(2).recovery > BossTuning(3).recovery);
+    assert(BossTuning(1).walkSpeed < BossTuning(2).walkSpeed);
+    assert(BossTuning(2).walkSpeed < BossTuning(3).walkSpeed);
 }
 
 void CheckBossGroundImpact()
@@ -447,6 +454,11 @@ void CheckBossChain()
         assert(Story::AdvanceBossChain(world, NextBossDelay));
         assert(arena.encounter == encounter + 1 && arena.phase == Fighting);
         assert(arena.bossState == 2 && arena.enemies.size() == 1 && arena.enemies.front().kind == Boss);
+        if (arena.encounter == 2)
+        {
+            assert(CurrentBossPattern(arena.enemies.front(), arena.encounter) == BossPattern::TwinStrike);
+            assert(arena.enemies.front().maxHealth >= 1150.f);
+        }
         assert(ActiveStoryBoss(arena) == encounter + 1 && !StoryBossCleared(arena));
         assert(arena.blocked == map && arena.generation == generation && Distance(arena.p, position) == 0);
         assert(arena.weapon == weapon);
@@ -462,6 +474,26 @@ void CheckBossChain()
     assert(!ReturningToVillage(arena));
     assert(Story::ClaimBossClearSilver(world) == 0);
     assert(world.society.gold == previousSilver + Story::BossClearSilverReward);
+}
+
+void CheckBreadHealing()
+{
+    Game::World world;
+    auto& player = world.player;
+    player.bread = 2;
+    assert(Game::EatBread(player, player.health, 100.f) == 0.f && player.bread == 2);
+    player.health = 90.f;
+    assert(Game::EatBread(player, player.health, 100.f) == 10.f);
+    assert(player.health == 100.f && player.bread == 1);
+
+    auto& arena = world.storyBattle;
+    arena.level = 2;
+    arena.health = 0.f;
+    assert(Game::EatBread(player, arena.health, LevelOne::MaxHealth(arena)) == 0.f && player.bread == 1);
+    arena.health = 70.f;
+    assert(Game::EatBread(player, arena.health, LevelOne::MaxHealth(arena)) == 30.f);
+    assert(arena.health == 100.f && player.health == 100.f && player.bread == 0);
+    assert(Game::EatBread(player, arena.health, LevelOne::MaxHealth(arena)) == 0.f);
 }
 
 void CheckEndings()
@@ -519,5 +551,6 @@ int main()
     CheckBossRanks();
     CheckBossGroundImpact();
     CheckBossChain();
+    CheckBreadHealing();
     CheckEndings();
 }

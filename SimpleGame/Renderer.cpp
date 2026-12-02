@@ -369,15 +369,20 @@ void Renderer::EndWorld()
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
-void Renderer::Terrain(float cameraX, float cameraY, float zoom, bool farming, float seed)
+void Renderer::SetTerrainProfile(float cameraX, float cameraY, float zoom, bool combat, float seed)
 {
-    FlushBatch(BatchBreak::Pass);
-    glDisable(GL_DEPTH_TEST);
-    m_ProfileCombat = farming;
+    m_ProfileCombat = combat;
     m_ProfileCameraX = cameraX;
     m_ProfileCameraY = cameraY;
     m_ProfileZoom = zoom;
     m_ProfileSeed = seed;
+}
+
+void Renderer::Terrain(float cameraX, float cameraY, float zoom, bool farming, float seed)
+{
+    FlushBatch(BatchBreak::Pass);
+    glDisable(GL_DEPTH_TEST);
+    SetTerrainProfile(cameraX, cameraY, zoom, farming, seed);
     glUseProgram(m_Terrain);
     glUniform2f(glGetUniformLocation(m_Terrain, "u_Viewport"), (float)m_Width, (float)m_Height);
     glUniform1i(glGetUniformLocation(m_Terrain, "u_LinearOutput"), m_RenderingHdr ? 1 : 0);
