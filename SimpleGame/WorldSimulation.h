@@ -281,6 +281,10 @@ namespace Society
             return;
         }
         n.life.alive = false;
+        if (w.player.spouseId == n.id)
+        {
+            w.player.spouseId = 0;
+        }
         n.life.health = 0;
         n.life.target = 0;
         n.life.birthAt = w.society.elapsed + 20;
@@ -382,7 +386,8 @@ namespace Society
         return true;
     }
 
-    inline bool Move(Game::Npc& n, Game::Vec goal, double dt, int* searchBudget = nullptr)
+    inline bool Move(Game::Npc& n, Game::Vec goal, double dt, int* searchBudget = nullptr,
+                     double speed = 0, bool useVillageRoute = true)
     {
         if (!std::isfinite(dt) || dt <= 0 || !Game::FinitePosition(goal)) return false;
         auto& nav = n.life.navigation;
@@ -398,7 +403,7 @@ namespace Society
             nav.points.clear();nav.next=0;nav.routeVillage=-1;nav.retry=0;nav.failures=0;
         }
         Game::Vec leg=goal;
-        const int destination=Game::VillageAt(goal);
+        const int destination=useVillageRoute ? Game::VillageAt(goal) : -1;
         if (!n.life.target && destination>=0)
         {
             if (nav.routeVillage>=0 && Game::Distance(n.p,Game::VillageCenter(nav.routeVillage))<18)
@@ -451,7 +456,8 @@ namespace Society
             }
         }
         // Consume short waypoints with the unused part of this tick's movement.
-        double remaining=std::min(dt,.25)*(n.life.activity==Raiding?67:48);
+        const double travelSpeed = speed > 0 ? speed : (n.life.activity == Raiding ? 67 : 48);
+        double remaining=std::min(dt,.25)*travelSpeed;
         while(remaining>1e-6 && nav.next<nav.points.size())
         {
             Game::Vec point(nav.points[nav.next][0],nav.points[nav.next][1]);
@@ -647,6 +653,40 @@ namespace Society
         return {r.taskX,r.taskY};
     }
 
+    inline void KeepSpouseNearby(Game::World& w)
+    {
+        if (!w.player.spouseId || Game::HomeHours(w.time) || w.player.indoors)
+        {
+            return;
+        }
+        auto* spouse = Find(w, w.player.spouseId);
+        if (!spouse || !spouse->life.alive)
+        {
+            return;
+        }
+        const auto player = w.player.p;
+        const double distance = Game::Distance(player, spouse->p);
+        if (distance <= Game::SpouseMaximumDistance)
+        {
+            return;
+        }
+        const Game::Vec direction((spouse->p.x - player.x) / distance, (spouse->p.y - player.y) / distance);
+        for (double radius = Game::SpouseMaximumDistance - 18; radius >= 0; radius -= 18)
+        {
+            const Game::Vec point(player.x + direction.x * radius, player.y + direction.y * radius);
+            if (Game::Walkable(point))
+            {
+                spouse->p = point;
+                spouse->life.navigation = {};
+                spouse->motion.Stop();
+                return;
+            }
+        }
+        spouse->p = player;
+        spouse->life.navigation = {};
+        spouse->motion.Stop();
+    }
+
     inline void TickNpc(Game::World& w, Game::Npc& n, double dt, bool playerPresent, bool talking = false)
     {
         InitializeNpc(n);
@@ -659,10 +699,50 @@ namespace Society
         l.playerRetry = std::max(0.0, l.playerRetry - dt);
         l.playerProvoked = std::max(0.0, l.playerProvoked - dt);
         l.playerChase = l.target == -1 ? l.playerChase + dt : 0;
+        if (Game::HomeHours(w.time))
+        {
+            n.followingPlayer = false;
+            const auto home = Game::NightHome(w, n);
+            l.target = 0;
+            const auto previous = n.p;
+            l.activity = Travelling;
+            if (Move(n, home, dt, &w.society.navigationBudget, 66))
+            {
+                l.activity = Resting;
+                n.motion.Stop();
+                l.health = std::min(l.maxHealth, l.health + (float)(dt * 2));
+            }
+            else
+            {
+                const auto dx = n.p.x - previous.x, dy = n.p.y - previous.y;
+                n.motion.Update(dx, dy, dx, dy);
+            }
+            return;
+        }
         if (talking && !l.target)
         {
             n.motion.Update(w.player.p.x - n.p.x, w.player.p.y - n.p.y, 0, 0);
             return;
+        }
+        if (n.id == w.player.spouseId)
+        {
+            const double distance = Game::Distance(n.p, w.player.p);
+            const double threshold = n.followingPlayer ? Game::SpouseSettleDistance : Game::SpouseFollowDistance;
+            const bool shouldFollow = playerPresent && distance > threshold;
+            if (n.followingPlayer != shouldFollow) l.navigation = {};
+            n.followingPlayer = shouldFollow;
+            if (w.player.indoors || n.followingPlayer)
+            {
+                const auto previous = n.p;
+                l.target = 0;
+                l.activity = Travelling;
+                const double catchUpSpeed = (distance - Game::SpouseFollowDistance) * .5;
+                const double speed = 108 + std::min(40.0, std::max(0.0, catchUpSpeed));
+                Move(n, w.player.p, dt, &w.society.navigationBudget, speed, w.player.indoors);
+                const auto dx = n.p.x - previous.x, dy = n.p.y - previous.y;
+                n.motion.Update(dx, dy, dx, dy, speed >= 120);
+                return;
+            }
         }
         if (l.movingTo >= 0 && l.health >= l.maxHealth * .35f && !l.target)
         {

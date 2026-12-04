@@ -18,6 +18,7 @@ public:
     float zoom = IsometricView::DefaultZoom;
     CharacterMotion playerMotion;
     bool cameraOverride = false;
+    bool playerCollapsed = false;
     Game::Vec camera;
 
     GameScene(Renderer& renderer, Game::World& w)
@@ -52,7 +53,8 @@ public:
         WorldGroundNode,
         WorldStoneNode,
         VillagePropNode,
-        WorldGrassNode
+        WorldGrassNode,
+        PlayerHomeNode
     };
 
     Game::Vec Project(Game::Vec p) const
@@ -290,7 +292,7 @@ public:
         for (const auto& n : world.npcs)
         {
             double distance = Game::Distance(n.p, world.player.p);
-            if (n.life.alive && distance < nearest)
+            if (n.life.alive && !Game::ResidentIndoors(world, n) && distance < nearest)
             {
                 nearest = distance;
                 m_InspectedNpc = n.id;
@@ -301,7 +303,7 @@ public:
         for (size_t i = 0; i < world.npcs.size(); ++i)
         {
             const auto& n = world.npcs[i];
-            if (!n.life.alive || Game::Distance(n.p, world.player.p) >= 1400)
+            if (!n.life.alive || Game::Distance(n.p, world.player.p) >= 1400 || Game::ResidentIndoors(world, n))
             {
                 continue;
             }
@@ -449,6 +451,35 @@ public:
                 mesh.Edge({-29, -27, 68}, {29, -27, 68}, 2, timber);
             }
         );
+    }
+
+    void DrawPlayerHouse()
+    {
+        DrawVillageBuilding(0, true);
+
+        // Hang the house sign over the path on the entrance side of the building.
+        const auto post = Project({-29, -47});
+        const float x = (float)post.x, y = (float)post.y;
+        const Color wood(.30f, .21f, .14f), brass(.92f, .75f, .43f), cloth(.16f, .51f, .53f);
+        Stroke(x, y, 0, 0, 0, -94, 4, wood);
+        Stroke(x, y, -2, -91, 31, -91, 3, brass);
+        Tri(x, y, 4, -89, 29, -89, 29, -54, cloth, cloth, Shade(cloth, .67f));
+        Tri(x, y, 4, -89, 29, -54, 4, -54, cloth, Shade(cloth, .67f), Shade(cloth, .67f));
+        Tri(x, y, 4, -54, 29, -54, 16.5f, -46, Shade(cloth, .67f), Shade(cloth, .67f), cloth);
+        Stroke(x, y, 9, -70, 16.5f, -77, 2, brass);
+        Stroke(x, y, 16.5f, -77, 24, -70, 2, brass);
+        Stroke(x, y, 11, -70, 11, -61, 2, brass);
+        Stroke(x, y, 22, -70, 22, -61, 2, brass);
+        Stroke(x, y, 11, -61, 22, -61, 2, brass);
+
+        if (Game::Distance(world.player.p, Game::PlayerHouseEntrance()) < 190)
+        {
+            const auto p = Project({});
+            const float labelX = (float)p.x - 37;
+            const float labelY = (float)p.y - 120 * zoom;
+            r.Rect(labelX, labelY, 74, 23, Color(.10f, .15f, .14f, .95f));
+            r.Text(labelX + 29, labelY + 2, L"\uc9d1", brass, 15);
+        }
     }
 
     static int RoadTileVariant(int openings)
@@ -1023,7 +1054,12 @@ public:
         imported.clip = moving ? (sprinting ? "Run" : "Walk") : "Idle";
         imported.normalizedTime = moving;
         imported.seconds = moving ? (player ? playerMotion.ClipPhase() : motion->ClipPhase()) : world.time;
-        if(player && !cameraOverride && world.worldAttackAnimation>0)
+        if (player && playerCollapsed && !cameraOverride)
+        {
+            imported.lyingDown = true;
+            imported.seconds = 0;
+        }
+        else if(player && !cameraOverride && world.worldAttackAnimation>0)
         {
             imported.clip="Attack";imported.loop=false;imported.normalizedTime=true;
             imported.seconds=1-world.worldAttackAnimation/WorldCombat::AnimationDuration;
@@ -1031,7 +1067,7 @@ public:
         }
         // Cache geometry by pose, but retain asynchronous fallback poses per actor.
         imported.animationStream = player ? 1 : 2 + (std::uint64_t)(unsigned)id;
-        imported.deferAnimation = true;
+        imported.deferAnimation = !imported.lyingDown;
         imported.priorityAnimation = player;
         imported.pixelDepth = true;
         imported.preciseDepth = true;
@@ -1289,6 +1325,138 @@ public:
         }
     }
 
+    void RenderHome(bool playerSleeping)
+    {
+        const auto home = Game::PlayerHome(world);
+        const float oldZoom = zoom;
+        const bool oldOverride = cameraOverride;
+        const auto oldCamera = camera;
+        zoom = std::min(2.0f, std::min(width / 520.f, height / 325.f));
+        cameraOverride = true;
+        camera = {};
+        r.SetTerrainProfile(0, 0, zoom, false, 0);
+        r.Rect(0, 0, (float)width, (float)height, Color(.09f, .073f, .063f));
+
+        const auto screen = [this](IsometricView::Vertex v)
+        {
+            auto p = Project({v.x, v.y});
+            p.y -= v.z * IsometricView::HeightScale * zoom;
+            return p;
+        };
+        const auto quad = [&](IsometricView::Vertex a, IsometricView::Vertex b, IsometricView::Vertex c,
+                              IsometricView::Vertex d, Color color)
+        {
+            auto p = screen(a), q = screen(b), s = screen(c), t = screen(d);
+            r.Triangle((float)p.x, (float)p.y, (float)q.x, (float)q.y, (float)s.x, (float)s.y, color, color, color);
+            r.Triangle((float)p.x, (float)p.y, (float)s.x, (float)s.y, (float)t.x, (float)t.y, color, color, color);
+        };
+        const auto block = [&](Game::Vec p, double w, double d, double base, double height, Color color)
+        {
+            const double l = p.x - w, rgt = p.x + w, front = p.y - d, back = p.y + d, z = base + height;
+            quad({l, front, base}, {rgt, front, base}, {rgt, front, z}, {l, front, z}, Shade(color, .68f));
+            quad({l, back, base}, {l, front, base}, {l, front, z}, {l, back, z}, Shade(color, .82f));
+            quad({l, front, z}, {rgt, front, z}, {rgt, back, z}, {l, back, z}, color);
+        };
+        const Color oak(.40f, .267f, .167f), wood(.47f, .32f, .21f), iron(.32f, .26f, .19f);
+        const double w = home.halfWidth, d = home.halfDepth;
+        quad({-w, -d, 0}, {w, -d, 0}, {w, d, 0}, {-w, d, 0}, oak);
+        for (double yy = -d + 10; yy < d; yy += 18)
+        {
+            const auto a = screen({-w, yy, 0}), b = screen({w, yy, 0});
+            r.Line((float)a.x, (float)a.y, (float)b.x, (float)b.y, 1, Shade(oak, .64f));
+        }
+        quad({-w, d, 0}, {w, d, 0}, {w, d, 57}, {-w, d, 57}, Color(.48f, .411f, .330f));
+        quad({w, d, 0}, {w, -d, 0}, {w, -d, 57}, {w, d, 57}, Color(.35f, .295f, .237f));
+        quad({-w, d, 45}, {w, d, 45}, {w, d, 51}, {-w, d, 51}, Shade(wood, .60f));
+        quad({w, d, 45}, {w, -d, 45}, {w, -d, 51}, {w, d, 51}, Shade(wood, .51f));
+        block({0, -d + 13}, 25, 12, 0, 1, Color(.32f, .215f, .15f));
+
+        const auto* spouse = Game::Spouse(world);
+        const bool spousePresent = spouse && Game::Distance(spouse->p, Game::PlayerHouseEntrance()) <= 13;
+        const bool spouseSleeping = spousePresent && (playerSleeping || Game::HomeHours(world.time));
+        const auto sleeper = [&](double offset, const Game::Npc* npc)
+        {
+            Art::DrawRequest art;
+            if (npc) SetNpcArt(art, *npc);
+            else
+            {
+                const auto& profile = world.player.profile;
+                art.assets = Art::Assets().PlayerRecipe(profile.hairShape, profile.outfit);
+                art.style = profile.style;
+            }
+            const auto bed = home.Bed();
+            const auto p = screen({bed.x + offset, bed.y - 24, 16});
+            art.x = (float)p.x;
+            art.y = (float)p.y;
+            art.scale = zoom;
+            art.unitsPerMeter = 27;
+            art.clip = "Idle";
+            art.lyingDown = true;
+            art.pixelDepth = true;
+            Art::Draw(r, art);
+        };
+        struct Object
+        {
+            Game::Vec position;
+            int kind;
+        };
+        Object objects[] = {{home.Bed(),0}, {home.Desk(),1}, {home.Chair(),2},
+                            {world.player.roomPosition,3}, {{26, -11},4}};
+        std::sort(std::begin(objects), std::end(objects), [&](const Object& a, const Object& b)
+        {
+            return Project(a.position).y < Project(b.position).y;
+        });
+        for (const auto& object : objects)
+        {
+            const auto p = object.position;
+            switch (object.kind)
+            {
+                case 0:
+                {
+                    const double half = home.married ? 37 : 23;
+                    block(p, half, 32, 0, 11, wood);
+                    block({p.x, p.y + 28}, half, 4, 11, 16, oak);
+                    block(p, half - 2, 29, 11, 6, Color(.77f, .68f, .52f));
+                    block({p.x, p.y - 9}, half - 2, 20, 17, 3, Color(.37f, .25f, .23f));
+                    const double split = home.married ? 16 : 0;
+                    block({p.x - split, p.y + 19}, 11, 7, 17, 2, Color(.85f, .76f, .61f));
+                    if (home.married)
+                    {
+                        block({p.x + split, p.y + 19}, 11, 7, 17, 2, Color(.85f, .76f, .61f));
+                    }
+                    if (playerSleeping) sleeper(-split, nullptr);
+                    if (spouseSleeping) sleeper(split, spouse);
+                    break;
+                }
+                case 1:
+                    block({p.x - 21, p.y}, 3, 10, 0, 23, wood);
+                    block({p.x + 21, p.y}, 3, 10, 0, 23, wood);
+                    block(p, 27, 12, 23, 5, wood);
+                    block({p.x + 12, p.y + 2}, 6, 5, 28, 2, Color(.64f, .53f, .37f));
+                    break;
+                case 2:
+                    block(p, 8, 8, 0, 12, oak);
+                    block(p, 10, 10, 12, 3, wood);
+                    block({p.x, p.y - 8}, 9, 2, 15, 15, iron);
+                    break;
+                case 3:
+                    if (!playerSleeping) Person(p, world.player.ability, true);
+                    break;
+                case 4:
+                    if (spousePresent && !spouseSleeping)
+                    {
+                        const auto at = Project(p);
+                        DrawNpcPortrait(*spouse, (float)at.x, (float)at.y, zoom, world.time);
+                    }
+                    break;
+            }
+        }
+        r.Flush();
+        zoom = oldZoom;
+        cameraOverride = oldOverride;
+        camera = oldCamera;
+    }
+
     void Render(int targetKind, int targetIndex, const std::vector<Game::Site>& sites)
     {
         graph.BeginSync();
@@ -1297,6 +1465,13 @@ public:
         r.SetTerrainProfile((float)world.player.p.x, (float)world.player.p.y, zoom, false, 0.f);
         SyncWorldGround(scenery);
         SyncVillages(scenery);
+        const auto home = Game::PlayerHouseCenter();
+        if (Game::Distance(home, world.player.p) < 1400)
+        {
+            auto& actor = Place(graph, {PlayerHomeNode}, scenery, home, 0,
+                [this](int) { DrawPlayerHouse(); });
+            actor.depthOffset = RegisterBuildingFootprint(Project(home), {39, 35});
+        }
         SyncCharacters();
         Place(graph,{PlayerRangeNode},root,world.player.p,WorldCombat::Range(world),
             [this](float radius)

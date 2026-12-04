@@ -308,6 +308,10 @@ namespace Story
 
     inline std::wstring NpcLine(const Game::World& w, const Game::Npc& n)
     {
+        if (w.player.spouseId == n.id && n.relationship >= 50)
+        {
+            return L"\ub3cc\uc544\uc624\uc168\uad70\uc694. \uc624\ub298 \uc800\ub141\uc5d4 \ubd88 \uacc1\uc5d0 \ud568\uaed8 \uc549\uc544 \ub2f9\uc2e0\uc774 \uc9c0\ub098\uc628 \uae38 \uc774\uc57c\uae30\ub97c \ub4e3\uace0 \uc2f6\uc5b4\uc694.";
+        }
         if (n.id == w.story.childId)
         {
             return w.story.relics == 63

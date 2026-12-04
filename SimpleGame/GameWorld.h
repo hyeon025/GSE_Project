@@ -128,6 +128,7 @@ namespace Game
         std::array<int, 7> echo = {};
         int originDeathId = 0, origin = 0, relationship = 0, power = 20;
         bool met = false, saved = false, changed = false, freeWill = false;
+        bool followingPlayer = false;
 
         std::wstring Name() const
         {
@@ -158,6 +159,9 @@ namespace Game
         Vec p, checkpoint;
         float health = 100, stamina = 100;
         int bread = 3, herbs = 1, wood = 0, fragments = 0;
+        int spouseId = 0;
+        bool indoors = false;
+        Vec roomPosition;
         std::array<int, InventoryCapacity> inventory = {};
         Ability ability = Fate;
         std::array<int, AbilityCount> training = {};
@@ -204,6 +208,25 @@ namespace Game
     {
         const double hoursPassed = std::fmod(elapsed, DayDurationSeconds) * 24.0 / DayDurationSeconds;
         return std::fmod(6.0 + hoursPassed, 24.0);
+    }
+
+    inline bool HomeHours(double elapsed)
+    {
+        const double hour = WorldHour(elapsed);
+        return hour >= 21.0 || hour < 7.0;
+    }
+
+    inline bool Bedtime(double elapsed)
+    {
+        const double hour = WorldHour(elapsed);
+        return hour >= 20.0 || hour < 7.0;
+    }
+
+    inline bool MissedCurfew(double elapsed)
+    {
+        const double hour = WorldHour(elapsed);
+        // The initial 06:00 spawn precedes the first curfew.
+        return hour >= 23.0 || (hour < 7.0 && elapsed >= DayDurationSeconds);
     }
 
     constexpr float BreadHealing = 30.f;
@@ -272,6 +295,103 @@ namespace Game
             dirty = true;
         }
     };
+
+    inline const Npc* Spouse(const World& world)
+    {
+        const int id = world.player.spouseId;
+        if (id <= 0 || id > (int)world.npcs.size())
+        {
+            return nullptr;
+        }
+        const auto& npc = world.npcs[id - 1];
+        return npc.life.alive && npc.id == id && id != world.story.childId ? &npc : nullptr;
+    }
+
+    inline bool CanPropose(const World& world, const Npc& npc)
+    {
+        return npc.life.alive && npc.relationship == 100 && npc.id != world.story.childId &&
+            npc.id > 0 && npc.id <= (int)world.npcs.size() && &world.npcs[npc.id - 1] == &npc &&
+            !Spouse(world);
+    }
+
+    inline bool Marry(World& world, const Npc& npc)
+    {
+        if (!CanPropose(world, npc))
+        {
+            return false;
+        }
+        world.player.spouseId = npc.id;
+        world.dirty = true;
+        return true;
+    }
+
+    inline bool Divorce(World& world, Npc& npc)
+    {
+        if (Spouse(world) != &npc)
+        {
+            return false;
+        }
+        world.player.spouseId = 0;
+        npc.followingPlayer = false;
+        npc.life.navigation = {};
+        world.dirty = true;
+        return true;
+    }
+
+    constexpr double SpouseFollowDistance = 210.0, SpouseSettleDistance = 100.0, SpouseMaximumDistance = 320.0;
+
+    inline Vec PlayerHouseCenter() { return {105, -78}; }
+    inline Vec PlayerHouseEntrance() { return {105, -128}; }
+
+    struct HomeLayout
+    {
+        bool married;
+        double halfWidth, halfDepth;
+
+        Vec Bed() const { return {-halfWidth + 52, halfDepth - 49}; }
+        Vec BedApproach() const { auto p = Bed(); return {p.x, p.y - 47}; }
+        Vec Desk() const { return {halfWidth - 38, halfDepth - 23}; }
+        Vec Chair() const { auto p = Desk(); return {p.x, p.y - 35}; }
+        Vec Door() const { return {0, -halfDepth + 14}; }
+
+        bool Walkable(Vec p) const
+        {
+            const auto touches = [p](Vec at, double x, double y)
+            {
+                return std::abs(p.x - at.x) < x + 5 && std::abs(p.y - at.y) < y + 5;
+            };
+            return std::abs(p.x) <= halfWidth - 6 && std::abs(p.y) <= halfDepth - 6 &&
+                !touches(Bed(), married ? 37 : 23, 32) && !touches(Desk(), 27, 12) && !touches(Chair(), 10, 10);
+        }
+    };
+
+    inline HomeLayout PlayerHome(const World& world)
+    {
+        return Spouse(world) ? HomeLayout{true, 145, 109} : HomeLayout{false, 112, 85};
+    }
+
+    inline bool Walkable(Vec p);
+    inline Vec VillageCenter(int index);
+
+    inline Vec NightHome(const World& world, const Npc& npc)
+    {
+        const auto entrance = npc.id == world.player.spouseId ? PlayerHouseEntrance() : npc.home;
+        return Walkable(entrance) ? entrance : VillageCenter(npc.life.village);
+    }
+
+    inline bool ResidentIndoors(const World& world, const Npc& npc)
+    {
+        return npc.life.alive && npc.life.activity == Society::Resting &&
+            HomeHours(world.time) && Distance(npc.p, NightHome(world, npc)) < 12;
+    }
+
+    inline void WakeAtSeven(World& world)
+    {
+        const double morning = std::floor(world.time / DayDurationSeconds) * DayDurationSeconds + DayDurationSeconds / 24.0;
+        world.time = morning > world.time ? morning : morning + DayDurationSeconds;
+        world.player.health = world.player.stamina = 100.f;
+        world.dirty = true;
+    }
 
     constexpr double SiteChunkSize = 320;
 
@@ -653,6 +773,11 @@ namespace Game
 
     inline bool Walkable(Vec p)
     {
+        const auto home = PlayerHouseCenter();
+        if (std::abs(p.x - home.x) < 39 && std::abs(p.y - home.y) < 35)
+        {
+            return false;
+        }
         for (int v = 0; v < Society::VillageCount; ++v)
         {
             Vec relative(p.x - VillageCenter(v).x, p.y - VillageCenter(v).y);
@@ -712,6 +837,41 @@ namespace Game
         return d == 1 || d == 5;
     }
 
+    inline Ability PilgrimLesson(const Player& player, Ability preferred)
+    {
+        if (Adjacent(player.ability, preferred) && !player.training[preferred])
+        {
+            return preferred;
+        }
+        for (int i = 0; i < AbilityCount; ++i)
+        {
+            const auto ability = (Ability)i;
+            if (Adjacent(player.ability, ability) && !player.training[ability])
+            {
+                return ability;
+            }
+        }
+        return AbilityCount;
+    }
+
+    inline Ability TrainWithPilgrim(World& world, const Site& site)
+    {
+        const auto state = State(world, site.key);
+        auto& player = world.player;
+        const auto ability = PilgrimLesson(player, site.ability);
+        if (site.kind != Wounded || state.stage != 1 || state.trained || ability == AbilityCount ||
+            player.bread < 1 || player.stamina < 25)
+        {
+            return AbilityCount;
+        }
+        --player.bread;
+        player.stamina -= 25;
+        player.training[ability] = 1;
+        world.states[site.key].trained = true;
+        world.Record(Learned);
+        return ability;
+    }
+
     inline const wchar_t* AbilityName(Ability a)
     {
         static const wchar_t* names[] =
@@ -760,6 +920,7 @@ namespace Game
 
     inline void Die(World& w, int cause = Story::Offering)
     {
+        w.player.indoors = false;
         Story::DeathRecord record;
         record.id = ++w.deaths;
         record.cause = cause;
@@ -947,6 +1108,9 @@ namespace Game
         f << "INVENTORY 1";
         for (int item : InventoryLayout(p)) f << ' ' << item;
         f << '\n';
+        const auto* spouse = Spouse(w);
+        f << "MARRIAGE 1 " << (spouse ? spouse->id : 0) << '\n';
+        f << "HOME 1 " << p.indoors << ' ' << p.roomPosition.x << ' ' << p.roomPosition.y << '\n';
         f.flush();
         bool ok = f.good();
         f.close();
@@ -1200,6 +1364,31 @@ namespace Game
             for (int& item : p.inventory)
             {
                 if (!(f >> item) || item < 0 || item > InventoryItemCount) return false;
+            }
+            if ((f >> section) && section == "MARRIAGE")
+            {
+                int marriageVersion = 0;
+                if (!(f >> marriageVersion >> p.spouseId) || marriageVersion != 1 ||
+                    p.spouseId < 0 || p.spouseId > (int)result.npcs.size())
+                {
+                    return false;
+                }
+                if (!Spouse(result)) p.spouseId = 0;
+                if ((f >> section) && section == "HOME")
+                {
+                    int homeVersion = 0;
+                    if (!(f >> homeVersion >> p.indoors >> p.roomPosition.x >> p.roomPosition.y) ||
+                        homeVersion != 1 || !FinitePosition(p.roomPosition))
+                    {
+                        return false;
+                    }
+                    if (p.indoors)
+                    {
+                        const auto home = PlayerHome(result);
+                        if (!home.Walkable(p.roomPosition)) p.roomPosition = home.Door();
+                        p.p = PlayerHouseEntrance();
+                    }
+                }
             }
         }
         p.inventory = InventoryLayout(p);

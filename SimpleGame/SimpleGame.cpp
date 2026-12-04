@@ -73,6 +73,8 @@ constexpr double InteractionRange = 64;
 float g_UiScale = 1;
 std::wstring g_Toast;
 float g_ToastTime = 0;
+float g_SleepTimer = 0;
+bool g_CollapsePending = false;
 bool g_ToastAtTop = false;
 const Color g_Ink = PixelUi::Ink(), g_Muted = PixelUi::Muted(), g_Accent = PixelUi::Accent();
 
@@ -154,6 +156,11 @@ enum Action
     NpcDialogueContinue,
     InventoryOpen,
     InventorySlotFirst,
+    Propose = 144,
+    EnterHome,
+    LeaveHome,
+    SleepAtHome,
+    DivorceNpc,
     AvatarHairColor = 200,
     AvatarSkin = 220,
     AvatarHairShape = 240,
@@ -350,7 +357,7 @@ void RefreshTargets()
     }
     for (size_t i = 0; i < g_World.npcs.size(); ++i)
     {
-        if (!g_World.npcs[i].life.alive)
+        if (!g_World.npcs[i].life.alive || ResidentIndoors(g_World, g_World.npcs[i]))
         {
             continue;
         }
@@ -472,7 +479,8 @@ std::wstring TargetName()
                    L" / \uae30\uc5b5\uc758 \ud30c\ud3b8\uc744 \uc9c0\ub2cc \uc544\uc774";
         }
         const auto& n = g_World.npcs[g_TargetIndex];
-        return n.Name() + L" / " + Society::JobName(n.life.job) + (n.origin == 0 ? L"  \uacc4\uc2b9\uc790" : L"");
+        return n.Name() + L" / " + (Spouse(g_World) == &n ? L"\ubc30\uc6b0\uc790" : Society::JobName(n.life.job)) +
+            (n.origin == 0 ? L"  \uacc4\uc2b9\uc790" : L"");
     }
     return L"";
 }
@@ -533,6 +541,14 @@ std::vector<Choice> Choices()
             ? L"\ud638\uac10\ub3c4 \ubcf4\uc0c1\uae4c\uc9c0 " + std::to_wstring((int)std::ceil(talkWait)) + L"\ucd08"
             : L"\ud638\uac10\ub3c4 +" + std::to_wstring(Affinity::Amount(Affinity::Conversation));
         c.push_back({L"\ub2e4\uc2dc \ub300\ud654\ud558\uae30  \u00b7  " + talkReward, Talk, true});
+        if (Spouse(g_World) == &n)
+        {
+            c.push_back({L"\uc774\ud63c\ud558\uae30", DivorceNpc, true});
+        }
+        else if (CanPropose(g_World, n))
+        {
+            c.push_back({L"\uccad\ud63c\ud558\uae30", Propose, true});
+        }
         c.push_back({L"\ube75\uc744 \ub098\ub208\ub2e4  \u00b7  \ube75 1", Share, p.bread > 0 && n.relationship < 100});
         bool related = Adjacent(p.ability, n.ability);
         c.push_back(
@@ -598,12 +614,17 @@ std::vector<Choice> Choices()
             }
             else if (st.stage == 1)
             {
-                c.push_back(
-                    {std::wstring(AbilityName(s.ability)) +
-                         L" \uacc4\uc5f4 \uc218\ub828  \u00b7  \ube75 1, \uae30\ub825 25",
-                     Train,
-                     Adjacent(p.ability, s.ability) && !p.training[s.ability] && p.bread > 0 && p.stamina >= 25}
-                );
+                const auto lesson = PilgrimLesson(p, s.ability);
+                if (st.trained || lesson == AbilityCount)
+                {
+                    c.push_back({L"\ub354 \ubc30\uc6b8 \uc218 \uc788\ub294 \uae30\uc220\uc774 \uc5c6\ub2e4", Train, false});
+                }
+                else
+                {
+                    c.push_back({std::wstring(AbilityName(lesson)) +
+                                     L" \uacc4\uc5f4 \uc218\ub828  \u00b7  \ube75 1, \uae30\ub825 25",
+                                 Train, p.bread > 0 && p.stamina >= 25});
+                }
             }
             break;
         case Herb:
@@ -672,9 +693,8 @@ std::wstring Description()
                        ? L"\ud589\uc778\uc774 \uc0c1\ucc98\ub97c \ub204\ub978 \ucc44 \ub5a8\uace0 \uc788\ub2e4. \uc57d\ucd08\uac00 \uc5c6\ub2e4\uba74 \uc548\uc804\ud55c \uacf3\uae4c\uc9c0 \ubd80\ucd95\ud574 \uad6c\uc870\ud560 \uc218 \uc788\ub2e4. \ubb34\ub9ac\ud55c \uad6c\uc870\ub294 \ub0b4 \ubab8\uc5d0 \uc0c1\ucc98\ub97c \ub0a8\uae34\ub2e4."
                    : st.stage == 1
                        ? std::wstring(
-                             L"\ub2f9\uc2e0\uc774 \uc0b4\ub9b0 \uc21c\ub840\uc790\uac00 \ub3cc\uc544\uc654\ub2e4. \uc790\uc2e0\uc774 \ud0c0\uace0\ub09c "
-                         ) + AbilityName(s.ability) +
-                             L" \uacc4\uc5f4\uc758 \uc791\uc740 \uae30\uc220\uc744 \ub098\ub204\uace0 \uc2f6\uc5b4 \ud55c\ub2e4."
+                             L"\ub2f9\uc2e0\uc774 \uc0b4\ub9b0 \uc21c\ub840\uc790\uac00 \ub3cc\uc544\uc654\ub2e4. \ub2f9\uc2e0\uacfc \uc5f0\uad00\ub41c \uacc4\uc5f4\uc758 \uae30\uc220\uc744 \ub098\ub204\uace0 \uc2f6\uc5b4 \ud55c\ub2e4."
+                         )
                        : L"\ud589\uc778\uc740 \ub2f9\uc2e0\uc744 \uc54c\uc544\ubcf4\uace0 \uc18c\uc9c0\ud488\uc744 \uac10\ucd98\ub2e4. \uae38\uc740 \uadf8\ub300\ub85c\uc9c0\ub9cc, \uad00\uacc4\ub294 \uc774\uc804\uc73c\ub85c \ub3cc\uc544\uac00\uc9c0 \uc54a\ub294\ub2e4.";
         case Herb:
             return g_World.time >= st.readyAt
@@ -705,8 +725,40 @@ bool CanSelectInventorySlots()
         (!g_LevelView->paused && !CurrentLevel().judgementPending && CurrentLevel().phase == LevelOne::Fighting));
 }
 
+int NearbyHomeAction()
+{
+    const auto& player = g_World.player;
+    if (!player.indoors)
+    {
+        return Distance(player.p, PlayerHouseEntrance()) <= 44 ? EnterHome : 0;
+    }
+    const auto home = PlayerHome(g_World);
+    if (Bedtime(g_World.time) && Distance(player.roomPosition, home.BedApproach()) <= 27) return SleepAtHome;
+    if (Distance(player.roomPosition, home.Door()) <= 26) return LeaveHome;
+    return 0;
+}
+
+void BeginHomeSleep(bool collapsed)
+{
+    g_SleepTimer = 2.2f;
+    g_CollapsePending = collapsed;
+    if (!collapsed) g_World.player.roomPosition = PlayerHome(g_World).BedApproach();
+    g_Dialog = g_DeathConfirm = false;
+    g_NpcDialogue.clear();
+    g_Panel = 0;
+    g_InventoryDrag = -1;
+    g_InventorySlot %= InventoryColumns;
+    g_Buttons.clear();
+    std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+    g_Scene->playerMotion.Stop();
+}
+
 void Act(int action)
 {
+    if (g_SleepTimer > 0)
+    {
+        return;
+    }
     if (action == InventoryOpen)
     {
         const bool closing = g_Panel == InventoryPanel;
@@ -754,6 +806,45 @@ void Act(int action)
         return;
     }
     if (g_Panel == InventoryPanel)
+    {
+        return;
+    }
+    if (action == EnterHome || action == LeaveHome || action == SleepAtHome)
+    {
+        if (g_Panel || g_Dialog || InCombat() || NearbyHomeAction() != action)
+        {
+            return;
+        }
+        auto& player = g_World.player;
+        if (action == SleepAtHome)
+        {
+            BeginHomeSleep(false);
+            return;
+        }
+        else
+        {
+            player.indoors = action == EnterHome;
+            player.p = PlayerHouseEntrance();
+            player.roomPosition = PlayerHome(g_World).Door();
+            g_World.dirty = true;
+            if (!player.indoors) RefreshTargets();
+            QueueWorldSave();
+        }
+        std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+        g_Buttons.clear();
+        g_Scene->playerMotion.Stop();
+        return;
+    }
+    if (!InCombat() && g_Panel != 4 &&
+        (action == WorldMapOpen || (action == Close && g_Panel == WorldMapPanel)))
+    {
+        g_Panel = g_Panel == WorldMapPanel ? 0 : WorldMapPanel;
+        g_Dialog = g_DeathConfirm = false;
+        g_Buttons.clear();
+        std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+        return;
+    }
+    if (g_World.player.indoors)
     {
         return;
     }
@@ -869,10 +960,9 @@ void Act(int action)
         }
         return;
     }
-    if ((action == StoryOpen || action == WorldMapOpen) && !InCombat())
+    if (action == StoryOpen && !InCombat())
     {
-        const int panel = action == StoryOpen ? 3 : WorldMapPanel;
-        g_Panel = g_Panel == panel ? 0 : panel;
+        g_Panel = g_Panel == 3 ? 0 : 3;
         g_Dialog = g_DeathConfirm = false;
         g_Buttons.clear();
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
@@ -1060,6 +1150,28 @@ void Act(int action)
             QueueWorldSave();
             return;
         }
+        if (action == Propose)
+        {
+            if (Marry(g_World, n))
+            {
+                g_NpcTalkAwarded = false;
+                g_NpcDialogue = L"\uc88b\uc544\uc694. \uc55e\uc73c\ub85c \uc5b4\ub5a4 \ub0a0\uc774 \uc624\ub354\ub77c\ub3c4, \ub2f9\uc2e0\uacfc \ud568\uaed8 \uac78\uc5b4\uac08\uac8c\uc694.";
+                g_Buttons.clear();
+                QueueWorldSave();
+            }
+            return;
+        }
+        if (action == DivorceNpc)
+        {
+            if (Divorce(g_World, n))
+            {
+                g_NpcTalkAwarded = false;
+                g_NpcDialogue = L"\uc774\uc81c \uac01\uc790\uc758 \uae38\uc744 \uac00\uae30\ub85c \ud588\uc2b5\ub2c8\ub2e4.";
+                g_Buttons.clear();
+                QueueWorldSave();
+            }
+            return;
+        }
         if (action == Share)
         {
             --p.bread;
@@ -1220,16 +1332,15 @@ void Act(int action)
                 );
                 break;
             case Train:
-                --p.bread;
-                p.stamina -= 25;
-                p.training[s.ability] = 1;
-                g_Secondary = s.ability;
-                st.trained = true;
-                g_World.Record(Learned);
+            {
+                const auto lesson = TrainWithPilgrim(g_World, s);
+                if (lesson == AbilityCount) return;
+                g_Secondary = lesson;
                 Notify(
                     L"\uc21c\ub840\uc790\uac00 \uc790\uc2e0\uc758 \uc791\uc740 \uae30\uc220\uc744 \ub098\ub234\uc2b5\ub2c8\ub2e4."
                 );
                 break;
+            }
         }
     }
     if (p.health <= 0)
@@ -1664,7 +1775,7 @@ void Map(const Site* prologueSite)
     }
     for (const auto& n : g_World.npcs)
     {
-        if (n.life.alive)
+        if (n.life.alive && !ResidentIndoors(g_World, n))
         {
             mark(n.p, n.life.target ? Color(.82f, .36f, .28f) : Color(.58f, .74f, .72f), 2.5f);
         }
@@ -1673,6 +1784,7 @@ void Map(const Site* prologueSite)
     {
         mark(VillageCenter(village), Color(.88f, .81f, .52f), 5);
     }
+    mark(PlayerHouseEntrance(), Color(.68f, .80f, .98f), 4);
     if (prologueSite)
     {
         const auto offset =
@@ -1709,6 +1821,7 @@ void DrawWorldMap()
     const float cx = mapX + mapWidth * .5f, cy = mapY + mapHeight * .5f;
     const Color mapInk(.87f, .88f, .80f);
     const Color playerGold(1.f, .84f, .26f);
+    const Color houseColor(.49f, .83f, .81f);
 
     Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
     PaperPanel(x, y, width, height);
@@ -1759,6 +1872,22 @@ void DrawWorldMap()
     // Keep the settlement layout readable even when the player travels past its bounds.
     const float px = cx + (float)((player.x - cx) / std::max(1.0, edge));
     const float py = cy + (float)((player.y - cy) / std::max(1.0, edge));
+
+    const Vec house = project(PlayerHouseCenter());
+    const float hx = (float)house.x, hy = (float)house.y;
+    const float labelY = hy - 45;
+    const bool playerAtLabel = px > hx + 12 && px < hx + 125 && py > labelY - 10 && py < labelY + 36;
+    const float labelX = playerAtLabel ? hx - 116 : hx + 22;
+    const float lineX = playerAtLabel ? labelX + 94 : labelX;
+    Line(hx, hy, lineX, labelY + 21, 2, houseColor);
+    g_Renderer->Ellipse(hx * g_UiScale, hy * g_UiScale, 4 * g_UiScale, 4 * g_UiScale, houseColor, houseColor);
+    Box(labelX, labelY, 94, 26, Color(.10f, .22f, .20f));
+    Line(labelX, labelY + 25, labelX + 94, labelY + 25, 2, houseColor);
+    Line(labelX + 8, labelY + 12, labelX + 15, labelY + 6, 2, houseColor);
+    Line(labelX + 15, labelY + 6, labelX + 22, labelY + 12, 2, houseColor);
+    Box(labelX + 11, labelY + 12, 8, 6, houseColor);
+    Text(labelX + 30, labelY + 2, L"\uc9d1", houseColor, 15);
+
     g_Renderer->Ellipse(px * g_UiScale, py * g_UiScale, 10 * g_UiScale, 10 * g_UiScale, g_Ink, g_Ink);
     g_Renderer->Ellipse(px * g_UiScale, py * g_UiScale, 7 * g_UiScale, 7 * g_UiScale, playerGold, playerGold);
     Box(mapX + 8, y + height - 34, 13, 13, playerGold);
@@ -2181,12 +2310,16 @@ void AffinityPanel()
     PaperPanel(x, y, w, h);
     Line(x, y, x + w, y, 2, g_Accent);
     Text(x + 24, y + 20, L"\ud638\uac10\ub3c4 \uc21c\uc704", g_Ink, 24);
-    Text(x + 24, y + 56, L"\uc8fc\ubbfc\uc774 " + g_World.player.profile.name + L"\uc5d0\uac8c \ub290\ub07c\ub294 \ub9c8\uc74c  \u00b7  -100 ~ +100", g_Muted, 14);
+    Text(x + 24, y + 56, L"\uc8fc\ubbfc\ubcc4 \ud638\uac10\ub3c4  \u00b7  -100 ~ +100", g_Muted, 14);
     AddButton(x + w - 110, y + 18, 86, 32, L"\ub2eb\uae30  Esc", Close);
     AddButton(x + 24, y + 90, 146, 32, g_AffinityDescending ? L"\ub192\uc740 \uc21c \u2193" : L"\ub0ae\uc740 \uc21c \u2191", AffinitySort);
     AddButton(x + 180, y + 90, 190, 32,
               g_AffinityVillage < 0 ? L"\ubaa8\ub4e0 \ub9c8\uc744" : Society::VillageName(g_AffinityVillage), AffinityVillage);
     AddButton(x + 380, y + 90, 148, 32, g_AffinityMetOnly ? L"\ub300\ud654\ud55c NPC" : L"\ubaa8\ub4e0 \uc0dd\uc874 NPC", AffinityMet);
+    if (const auto* spouse = Spouse(g_World))
+    {
+        Text(x + 574, y + 56, L"\ubc30\uc6b0\uc790  " + spouse->Name(), g_Accent, 16);
+    }
     Text(x + 24, y + 134, L"\uc21c\uc11c   \uc774\ub984 / \ub9c8\uc744", g_Muted, 12);
     Text(x + 330, y + 134, L"\ud638\uac10\ub3c4 / \uad00\uacc4 \ub2e8\uacc4", g_Muted, 12);
     for (int row = 0; row < pageSize; ++row)
@@ -2395,7 +2528,7 @@ void DrawNpcDialogue(const Npc& npc, bool showGain, float gainProgress)
     steppedBox(x + 4, y + 4, width - 8, height - 15, paper);
     Wrap(x + 30, y + 38, width - 60, g_NpcDialogue, lettering, 20);
 
-    const std::wstring name = npc.Name();
+    const std::wstring name = npc.Name() + (Spouse(g_World) == &npc ? L"  \u00b7  \ubc30\uc6b0\uc790" : L"");
     const float tabWidth = std::max(126.f, name.size() * 19.f + 36);
     const float tabX = portraitX - tabWidth * .5f, tabY = y - 17;
     steppedBox(tabX, tabY, tabWidth, 37, edge);
@@ -2586,19 +2719,22 @@ void RenderUI()
         CastAdjacent,
         p.training[g_Secondary] > 0 && p.stamina >= 25
     );
-    if (g_TargetKind >= 0 && showGameHud)
+    const bool byHome = NearbyHomeAction() == EnterHome;
+    if ((g_TargetKind >= 0 || byHome) && showGameHud)
     {
         const bool resident = g_TargetKind == 2;
         const float cw = 500.f, cx = (w - cw) * .5f;
-        std::wstring name = TargetName();
+        std::wstring name = byHome ? L"\uc9d1" : TargetName();
         if (name.size() > 22)
         {
             name = name.substr(0, 21) + L"...";
         }
         PaperPanel(cx, h - 208, cw, 60);
         Text(cx + 16, h - 191, name, g_Ink, 15);
-        AddButton(cx + cw - 110, h - 198, 100, 40,
-            resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30", Open);
+        const float actionWidth = byHome ? 136.f : 100.f;
+        AddButton(cx + cw - actionWidth - 10, h - 198, actionWidth, 40,
+            byHome ? L"\uc9d1\uc5d0 \ub4e4\uc5b4\uac00\uae30" : resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30",
+            byHome ? EnterHome : Open);
     }
     if (g_Panel && g_Panel != InventoryPanel)
     {
@@ -2698,6 +2834,34 @@ void RenderUI()
     g_Renderer->Flush();
 }
 
+void DrawHomeUi()
+{
+    g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
+    g_Buttons.clear();
+    const float w = UiWidth(), h = UiHeight();
+    PaperPanel(0, 0, w, 76);
+    PaperPanel(0, h - 76, w, 76);
+    const auto& p = g_World.player;
+    Text(24, 13, L"\uc9d1", g_Ink, 22);
+    Text(24, 48, L"\uc0dd\uba85 " + std::to_wstring((int)p.health), g_Muted, 14);
+    Bar(106, 58, 144, p.health, Color(.63f, .31f, .28f));
+    Text(w - 194, 19, WorldClockLabel(WorldHour(g_World.time)), g_Accent, 17);
+    DrawInventoryHotbar(76.f);
+    if (!g_Panel && g_SleepTimer <= 0)
+    {
+        const int action = NearbyHomeAction();
+        if (action)
+        {
+            AddButton(w * .5f - 84, h - 198, 168, 38,
+                      action == SleepAtHome ? L"\uce68\ub300\uc5d0\uc11c \uc790\uae30  E" : L"\uc9d1\uc5d0\uc11c \ub098\uac00\uae30  E", action);
+        }
+        else if (!Bedtime(g_World.time) && Distance(p.roomPosition, PlayerHome(g_World).BedApproach()) <= 27)
+        {
+            Text(w * .5f - 108, h - 177, L"\uc800\ub141 8\uc2dc\ubd80\ud130 \uc798 \uc218 \uc788\uc2b5\ub2c8\ub2e4.", g_Muted, 15);
+        }
+    }
+}
+
 void Display()
 {
     if (!g_Renderer)
@@ -2708,20 +2872,35 @@ void Display()
     g_Renderer->SetGameFrameTiming(g_UpdateMs, g_PreviousSwapMs);
     g_Renderer->BeginFrame();
     g_Renderer->BeginWorld();
-    if (InCombat())
+    if (g_World.player.indoors)
+    {
+        g_Scene->RenderHome(g_SleepTimer > .85f);
+    }
+    else if (InCombat())
     {
         g_LevelView->DrawWorld();
     }
     else
     {
         g_Scene->cameraOverride = false;
+        g_Scene->playerCollapsed = g_CollapsePending;
         g_Scene->Render(g_TargetKind, g_TargetIndex, g_Sites);
     }
-    g_Renderer->EndWorld(InCombat() ? Color(1.f, 1.f, 1.f) : WorldDaylight(Game::WorldHour(g_World.time)));
+    const Color light = g_World.player.indoors ? Color(.98f, .87f, .72f)
+        : InCombat() ? Color(1.f, 1.f, 1.f) : WorldDaylight(Game::WorldHour(g_World.time));
+    g_Renderer->EndWorld(light);
     g_Scene->DrawOverlay(
         []
         {
-            if (g_Panel == 4)
+            if (g_World.player.indoors && g_Panel == WorldMapPanel)
+            {
+                RenderUI();
+            }
+            else if (g_World.player.indoors)
+            {
+                DrawHomeUi();
+            }
+            else if (g_Panel == 4)
             {
                 AvatarPanel();
             }
@@ -2746,6 +2925,17 @@ void Display()
             {
                 DrawInventory();
             }
+            if (g_SleepTimer > 0)
+            {
+                const float shade = std::min(1.f, std::min((2.2f - g_SleepTimer) / .9f, g_SleepTimer / .85f));
+                Box(0, 0, UiWidth(), UiHeight(), Color(.052f, .039f, .031f, shade));
+                if (g_CollapsePending)
+                {
+                    Text(UiWidth() * .5f - 142, UiHeight() * .5f,
+                         L"\ubc24 11\uc2dc. \ud53c\ub85c\ub85c \uc4f0\ub7ec\uc84c\uc2b5\ub2c8\ub2e4.", g_Ink, 18);
+                }
+                g_Buttons.clear();
+            }
         }
     );
     g_Renderer->EndFrame();
@@ -2767,6 +2957,52 @@ void Update(float dt)
         return;
     }
     const bool inventoryOpen = g_Panel == InventoryPanel;
+    if (g_SleepTimer > 0)
+    {
+        if (!g_Focused) return;
+        g_Scene->UpdateSociety(dt, false);
+        const float previous = g_SleepTimer;
+        g_SleepTimer = std::max(0.f, g_SleepTimer - dt);
+        if (previous > .85f && g_SleepTimer <= .85f)
+        {
+            if (g_CollapsePending)
+            {
+                auto& player = g_World.player;
+                player.indoors = true;
+                player.p = PlayerHouseEntrance();
+                player.roomPosition = PlayerHome(g_World).BedApproach();
+                g_CollapsePending = false;
+            }
+            WakeAtSeven(g_World);
+            QueueWorldSave();
+        }
+        return;
+    }
+    if (g_World.player.indoors)
+    {
+        if (!g_Focused) return;
+        g_World.time += dt;
+        g_Scene->UpdateSociety(dt, false);
+        if (!g_Panel)
+        {
+            auto& position = g_World.player.roomPosition;
+            const auto home = PlayerHome(g_World);
+            if (!home.Walkable(position)) position = home.Door();
+            const auto previous = position;
+            const auto input = MovementInput();
+            const double speed = 86.0 * dt / std::max(1.0, std::hypot(input.x, input.y));
+            const Vec nextX(position.x + input.x * speed, position.y);
+            if (home.Walkable(nextX)) position.x = nextX.x;
+            const Vec nextY(position.x, position.y + input.y * speed);
+            if (home.Walkable(nextY)) position.y = nextY.y;
+            g_Scene->playerMotion.Update(input.x, input.y, position.x - previous.x, position.y - previous.y);
+        }
+        else
+        {
+            g_Scene->playerMotion.Stop();
+        }
+        return;
+    }
     if (InCombat())
     {
         if (!g_Focused || g_LevelView->paused || CurrentLevel().judgementPending)
@@ -2864,6 +3100,11 @@ void Update(float dt)
         return;
     }
     g_World.time += dt;
+    if (MissedCurfew(g_World.time))
+    {
+        BeginHomeSleep(true);
+        return;
+    }
     int previousDeaths = g_World.deaths;
     const int conversationNpc = g_Dialog && g_TargetKind == 2 && g_TargetIndex >= 0 &&
         g_TargetIndex < (int)g_World.npcs.size() ? g_World.npcs[g_TargetIndex].id : 0;
@@ -2880,6 +3121,7 @@ void Update(float dt)
     if (g_Dialog && g_TargetKind == 2 &&
         (g_TargetIndex < 0 || g_TargetIndex >= (int)g_World.npcs.size() ||
          !g_World.npcs[g_TargetIndex].life.alive ||
+         ResidentIndoors(g_World, g_World.npcs[g_TargetIndex]) ||
          (g_NpcDialogue.empty() && Distance(g_World.npcs[g_TargetIndex].p, g_World.player.p) > 90)))
     {
         g_Dialog = false;
@@ -2887,11 +3129,13 @@ void Update(float dt)
     }
     if (g_Dialog || g_Panel)
     {
+        Society::KeepSpouseNearby(g_World);
         g_Scene->playerMotion.Stop();
         return;
     }
     auto movement = MovementInput();
     g_Scene->Update(dt, Vec(movement.x, movement.y), g_Keys[' ']);
+    Society::KeepSpouseNearby(g_World);
     RefreshTargets();
 }
 
@@ -3123,7 +3367,13 @@ void KeyDown(unsigned char key, int, int)
     }
     if (key == 'e')
     {
-        Act(Open);
+        const int homeAction = NearbyHomeAction();
+        if (homeAction) Act(homeAction);
+        else if (!g_World.player.indoors) Act(Open);
+    }
+    if (g_World.player.indoors)
+    {
+        return;
     }
     if (key == 'f' && !g_Panel)
     {
@@ -3134,7 +3384,8 @@ void KeyDown(unsigned char key, int, int)
         for (const auto& n : g_World.npcs)
         {
             double distance = Distance(n.p, g_World.player.p);
-            if (n.life.alive && distance < nearest && (n.id != g_World.story.childId || g_World.story.childComplete))
+            if (n.life.alive && !ResidentIndoors(g_World, n) && distance < nearest &&
+                (n.id != g_World.story.childId || g_World.story.childComplete))
             {
                 nearest = distance;
                 target = n.id;

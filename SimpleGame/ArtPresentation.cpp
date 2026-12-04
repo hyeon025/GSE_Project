@@ -80,11 +80,11 @@ namespace Art
         Vec3 Convert(Vec3 glb, const DrawRequest& r)
         {
             // glTF +Y up/+Z forward -> game +Z up/-Y forward. No per-part recentering.
-            float x = glb.x, y = -glb.z;
+            float x = glb.x, y = r.lyingDown ? glb.y : -glb.z;
             return {
                 (x * std::cos(r.yaw) - y * std::sin(r.yaw)) * r.unitsPerMeter,
                 (x * std::sin(r.yaw) + y * std::cos(r.yaw)) * r.unitsPerMeter,
-                glb.y * r.unitsPerMeter
+                (r.lyingDown ? glb.z + .28f : glb.y) * r.unitsPerMeter
             };
         }
         using Vertices = std::shared_ptr<std::vector<RenderMeshCache::Vertex>>;
@@ -314,6 +314,7 @@ namespace Art
             Hash(key, &isoRevision, sizeof(isoRevision));
             Hash(key, &r.unitsPerMeter, sizeof(float));
             Hash(key, &r.yaw, sizeof(float));
+            if (r.lyingDown) HashString(key, "lying_down");
             Hash(key, &r.loop, sizeof(r.loop));
             const bool depth = r.pixelDepth || r.style.enabled;
             Hash(key, &depth, sizeof(depth));
