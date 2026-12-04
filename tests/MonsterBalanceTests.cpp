@@ -105,6 +105,7 @@ namespace
     void CheckSaveMigration()
     {
         Game::World old;
+        old.player.training[Game::Matter] = 1;
         LevelOne::Start(old.levelOne,123);
         old.levelOne.level=17;old.levelOne.weapon=20;
         old.levelOne.enemies.resize(1);
@@ -117,11 +118,12 @@ namespace
         assert(Game::Save(old,L"x64/balance/legacy-source.txt"));
         std::ifstream input("x64/balance/legacy-source.txt");
         std::string text((std::istreambuf_iterator<char>(input)),{});
-        assert(text.find("GSE_WORLD 10\n")==0);
+        assert(text.find("GSE_WORLD 11\n")==0);
         text.replace(0,text.find('\n'),"GSE_WORLD 9");
         {std::ofstream output("x64/balance/legacy9.txt");output<<text;}
         Game::World migrated;bool damaged=false;
         assert(Game::Load(migrated,damaged,L"x64/balance/legacy9.txt") && !damaged);
+        assert(migrated.player.training[Game::Matter] == Game::RelatedTrainingGain);
         assert(migrated.levelOne.enemies[0].maxHealth>40);
         assert(Near(migrated.levelOne.enemies[0].health/migrated.levelOne.enemies[0].maxHealth,.25f));
         assert(migrated.storyBattle.enemies[0].maxHealth>31);
@@ -130,10 +132,13 @@ namespace
         const float maximum=migrated.levelOne.enemies[0].maxHealth;
         // Upgrading during an encounter must not refill or rescale surviving saved monsters.
         migrated.levelOne.level=30;
+        migrated.player.training[Game::Life] = 43;
         for(int reload=0;reload<3;++reload)
         {
-            assert(Game::Save(migrated,L"x64/balance/current10.txt"));
-            assert(Game::Load(migrated,damaged,L"x64/balance/current10.txt") && !damaged);
+            assert(Game::Save(migrated,L"x64/balance/current11.txt"));
+            assert(Game::Load(migrated,damaged,L"x64/balance/current11.txt") && !damaged);
+            assert(migrated.player.training[Game::Matter] == Game::RelatedTrainingGain &&
+                   migrated.player.training[Game::Life] == 43);
             assert(migrated.levelOne.enemies[0].health==health && migrated.levelOne.enemies[0].maxHealth==maximum);
         }
     }

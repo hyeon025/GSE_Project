@@ -567,6 +567,37 @@ void CheckSprintRecovery()
     assert(arena.playerSprinting);
 }
 
+void CheckPilgrimTraining()
+{
+    using namespace Game;
+    World world;
+    auto related = GetSite(-1, 0);
+    assert(related.kind == Wounded && related.ability == Matter);
+    auto unrelated = related;
+    unrelated.key = {5, 5};
+    unrelated.ability = Body;
+    assert(TrainWithPilgrim(world, related) == 0);
+    world.states[related.key].stage = 1;
+    world.states[related.key].trained = true; // An already-trained pilgrim in an old save can teach again.
+    world.states[unrelated.key].stage = 1;
+    assert(TrainWithPilgrim(world, related) == 5);
+    assert(TrainWithPilgrim(world, unrelated) == 1);
+    assert(TrainWithPilgrim(world, unrelated) == 1);
+    assert(world.player.training[Matter] == 5 && world.player.training[Body] == 2);
+    assert(world.player.bread == 0 && world.player.stamina == 25.f);
+    assert(TrainWithPilgrim(world, related) == 0);
+
+    world.player.training[Body] = MaxProficiency - 1;
+    world.player.bread = 2;
+    world.player.stamina = 100.f;
+    assert(TrainWithPilgrim(world, unrelated) == 1);
+    assert(TrainWithPilgrim(world, unrelated) == 0);
+    assert(world.player.bread == 1 && world.player.stamina == 75.f);
+    assert(LearnedStrikeBonus(world.player.training[Body]) > LearnedStrikeBonus(1));
+    assert(LearnedHealing(Life, 100) > LearnedHealing(Life, 1));
+    assert(LearnedKindlingCost(50) < LearnedKindlingCost(5));
+}
+
 void CheckBreadHealing()
 {
     Game::World world;
@@ -644,6 +675,7 @@ int main()
     CheckBossGroundImpact();
     CheckBossChain();
     CheckSprintRecovery();
+    CheckPilgrimTraining();
     CheckBreadHealing();
     CheckEndings();
 }

@@ -57,7 +57,7 @@ int main()
     UpdateAffinityFeedback(1.0);
     assert(g_AffinityFeedback.gain == 5);
     GameAudio::ClearEvents();
-    Act(Open);
+    Act(NpcDialogueContinue);
     Act(Share);
     assert(n.relationship == 30 && g_World.player.bread == 2);
     UpdateAffinityFeedback(2.0);
@@ -67,12 +67,14 @@ int main()
     UpdateAffinityFeedback(2.1);
     assert(GameAudio::Pending().count == 0 && g_AffinityFeedback.startedAt == 2.0);
     Act(Open);
+    Act(NpcDialogueContinue);
     Act(RescueNpc);
     assert(n.relationship == 65 && n.saved && g_World.player.herbs == 0);
     UpdateAffinityFeedback(2.2);
     assert(g_AffinityFeedback.gain == 35 && GameAudio::Pending().count == 1);
     GameAudio::ClearEvents();
     Act(Open);
+    Act(NpcDialogueContinue);
     Act(RescueNpc);
     assert(n.relationship == 65); // Disabled choice cannot consume resources or apply a second reward.
     Act(ThreatenNpc);
@@ -83,9 +85,7 @@ int main()
     assert(GameAudio::Pending().count == 0);
     g_World.society.elapsed = 60;
     Act(Open);
-    Act(Talk);
     assert(n.relationship == 30);
-    Act(Open);
     UpdateAffinityFeedback(glfwGetTime());
     DrawTestUi("x64/affinity-tests/dialog-1440x900.rgba");
     Act(Close);
@@ -95,7 +95,8 @@ int main()
     KeyUp('h', 0, 0);
     assert(g_Panel == 5);
     DrawTestUi("x64/affinity-tests/ranking-1440x900.rgba");
-    assert(g_AffinityRanking.size() == 350 && g_World.npcs[g_AffinityRanking[0]].id == n.id);
+    assert(g_AffinityRanking.size() == Society::VillageCount * Society::ResidentsPerVillage &&
+           g_World.npcs[g_AffinityRanking[0]].id == n.id);
     ClickAction(AffinitySort);
     DrawTestUi();
     assert(g_World.npcs[g_AffinityRanking[0]].id == 2);

@@ -8,6 +8,7 @@
 #include "ArtPresentation.h"
 #include "Wildlife.h"
 #include "WorldCombat.h"
+#include "PixelUi.h"
 
 class GameScene
 {
@@ -315,7 +316,7 @@ public:
                                 data.life.hitFlash / Society::HitFlashDuration
                             );
                             auto p = Project({});
-                            Color color = data.life.target ? Color(.88f, .35f, .29f) : Color(.65f, .80f, .65f);
+                            const Color color = data.life.target ? PixelUi::Health() : PixelUi::Positive();
                             bool inspected = data.id == m_InspectedNpc;
                             if (inspected || data.life.health < data.life.maxHealth)
                             {
@@ -324,7 +325,7 @@ public:
                                     (float)p.y - 72 * zoom,
                                     34 * zoom,
                                     3 * zoom,
-                                    Color(.08f, .09f, .08f)
+                                    PixelUi::Inset()
                                 );
                                 r.Rect(
                                     (float)p.x - 17 * zoom,
@@ -336,15 +337,15 @@ public:
                             }
                             if (inspected)
                             {
-                                r.Text((float)p.x - 27 * zoom, (float)p.y - 108 * zoom, data.Name(), color, 12);
-                                r.Text(
-                                    (float)p.x - 42 * zoom,
-                                    (float)p.y - 91 * zoom,
-                                    std::wstring(Society::VillageName(data.life.village)) + L" / " +
-                                        Society::JobName(data.life.job),
-                                    color,
-                                    12
-                                );
+                                const auto name = data.Name();
+                                const auto job = std::wstring(Society::VillageName(data.life.village)) + L" / " +
+                                    Society::JobName(data.life.job);
+                                const float labelWidth = 12.f * std::max(job.size(), name.size()) + 18;
+                                const float labelX = (float)p.x - labelWidth * .5f;
+                                const float labelY = (float)p.y - 118 * zoom;
+                                PixelUi::Panel(r, 1, labelX, labelY, labelWidth, 38);
+                                r.Text(labelX + 9, labelY + 4, name, color, 12);
+                                r.Text(labelX + 9, labelY + 21, job, PixelUi::Muted(), 12);
                             }
                         }
                     );
@@ -463,8 +464,8 @@ public:
             const auto p = Project({});
             const float labelX = (float)p.x - 37;
             const float labelY = (float)p.y - 120 * zoom;
-            r.Rect(labelX, labelY, 74, 23, Color(.10f, .15f, .14f, .95f));
-            r.Text(labelX + 29, labelY + 2, L"\uc9d1", brass, 15);
+            PixelUi::Panel(r, 1, labelX, labelY, 74, 23, PixelUi::Paper(), PixelUi::Edge(), 5);
+            r.Text(labelX + 29, labelY + 2, L"\uc9d1", PixelUi::Gold(), 15);
         }
     }
 

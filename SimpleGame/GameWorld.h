@@ -842,16 +842,25 @@ namespace Game
         return d == 1 || d == 5;
     }
 
+    constexpr int MaxProficiency = 100;
+    constexpr int RelatedTrainingGain = 5;
+    constexpr int UnrelatedTrainingGain = 1;
+    constexpr float PilgrimTrainingCost = 25.f;
+
+    inline int TrainingGain(const Player& player, Ability ability)
+    {
+        if (ability < Body || ability >= AbilityCount || ability == player.ability) return 0;
+        const int gain = Adjacent(player.ability, ability) ? RelatedTrainingGain : UnrelatedTrainingGain;
+        return std::min(gain, MaxProficiency - player.training[ability]);
+    }
+
     inline Ability PilgrimLesson(const Player& player, Ability preferred)
     {
-        if (Adjacent(player.ability, preferred) && !player.training[preferred])
-        {
-            return preferred;
-        }
+        if (preferred != player.ability) return preferred;
         for (int i = 0; i < AbilityCount; ++i)
         {
             const auto ability = (Ability)i;
-            if (Adjacent(player.ability, ability) && !player.training[ability])
+            if (Adjacent(player.ability, ability) && TrainingGain(player, ability))
             {
                 return ability;
             }
@@ -859,23 +868,31 @@ namespace Game
         return AbilityCount;
     }
 
-    inline Ability TrainWithPilgrim(World& world, const Site& site)
+    inline int TrainWithPilgrim(World& world, const Site& site)
     {
         const auto state = State(world, site.key);
         auto& player = world.player;
         const auto ability = PilgrimLesson(player, site.ability);
-        if (site.kind != Wounded || state.stage != 1 || state.trained || ability == AbilityCount ||
-            player.bread < 1 || player.stamina < 25)
+        const int gain = TrainingGain(player, ability);
+        if (site.kind != Wounded || state.stage != 1 || gain <= 0 ||
+            player.bread < 1 || player.stamina < PilgrimTrainingCost)
         {
-            return AbilityCount;
+            return 0;
         }
         --player.bread;
-        player.stamina -= 25;
-        player.training[ability] = 1;
-        world.states[site.key].trained = true;
+        player.stamina -= PilgrimTrainingCost;
+        player.training[ability] += gain;
         world.Record(Learned);
-        return ability;
+        return gain;
     }
+
+    inline float LearnedAbilityCost(int proficiency) { return 25.f - proficiency / 10; }
+    inline float LearnedHealing(Ability ability, int proficiency)
+    {
+        return ability == Life ? 3.f + .37f * proficiency : 4.f + .2f * proficiency;
+    }
+    inline int LearnedKindlingCost(int proficiency) { return proficiency >= 50 ? 0 : proficiency >= 5 ? 1 : 2; }
+    inline float LearnedStrikeBonus(int proficiency) { return .4f * proficiency; }
 
     inline const wchar_t* AbilityName(Ability a)
     {
@@ -1053,7 +1070,7 @@ namespace Game
             return false;
         }
         const Player& p = w.player;
-        f << std::setprecision(17) << "GSE_WORLD 10\n" << w.time << ' ' << w.deaths << '\n';
+        f << std::setprecision(17) << "GSE_WORLD 11\n" << w.time << ' ' << w.deaths << '\n';
         f << p.p.x << ' ' << p.p.y << ' ' << p.checkpoint.x << ' ' << p.checkpoint.y << ' ' << p.health << ' '
           << p.stamina << ' ' << p.bread << ' ' << p.herbs << ' ' << p.wood << ' ' << p.fragments << ' '
           << (int)p.ability << ' ' << p.exploration << '\n';
@@ -1152,7 +1169,7 @@ namespace Game
         Player& p = result.player;
         std::string magic;
         int version = 0, ability = 0;
-        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 10)
+        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 11)
         {
             return false;
         }
@@ -1176,20 +1193,18 @@ namespace Game
                 return false;
             }
         }
-        for (int& e : p.training)
-        {
-            f >> e;
-            if (e < 0 || e > 1)
-            {
-                return false;
-            }
-        }
         for (int i = 0; i < AbilityCount; ++i)
         {
-            if (p.training[i] && !Adjacent(p.ability, (Ability)i))
+            int& proficiency = p.training[i];
+            if (!(f >> proficiency) || proficiency < 0 || proficiency > (version < 11 ? 1 : MaxProficiency))
             {
                 return false;
             }
+            if (proficiency && (i == p.ability || (version < 11 && !Adjacent(p.ability, (Ability)i))))
+            {
+                return false;
+            }
+            if (version < 11) proficiency *= RelatedTrainingGain;
         }
         size_t count = 0;
         if (!(f >> count) || count > 1000000)

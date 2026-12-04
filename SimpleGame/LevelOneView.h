@@ -743,7 +743,9 @@ public:
         mx = mouseX / scale;
         my = mouseY / scale;
         buttons.clear();
-        PaperPanel(0, 0, width, 92);
+        PaperPanel(14, 8, 288, 87);
+        PaperPanel(310, 8, 276, 87);
+        PaperPanel(width - 244, 8, 230, 87);
         Text(24, 12, LevelOne::AreaName(level), PixelUi::Ink(), 20);
         Text(
             24,
@@ -753,8 +755,9 @@ public:
             PixelUi::Ink(),
             14
         );
-        Bar(24, 72, 260, level.health / LevelOne::MaxHealth(level), Color(.68f, .32f, .27f));
-        Bar(24, 82, 260, level.stamina / 100, Color(.38f, .61f, .47f));
+        Text(202, 46, L"\uae30\ub825 " + std::to_wstring((int)level.stamina), PixelUi::Muted(), 13);
+        Bar(24, 72, 260, level.health / LevelOne::MaxHealth(level), PixelUi::Health());
+        Bar(24, 84, 260, level.stamina / 100, PixelUi::Stamina());
         Text(324, 16, L"Lv. " + std::to_wstring(level.level), PixelUi::Ink(), 22);
         Text(
             407,
@@ -765,7 +768,7 @@ public:
             PixelUi::Ink(),
             14
         );
-        Bar(324, 52, 248, level.level == 30 ? 1.f : (float)level.xp / LevelOne::NextXp(level), Color(.42f, .75f, .64f));
+        Bar(324, 52, 248, level.level == 30 ? 1.f : (float)level.xp / LevelOne::NextXp(level), PixelUi::Accent());
         Text(
             324,
             66,
@@ -859,19 +862,21 @@ public:
                 24,
                 184,
                 L"\ud568\uaed8 \uc120 \uc774\ub4e4 " + std::to_wstring(level.allies),
-                Color(.20f, .38f, .22f),
+                PixelUi::Positive(),
                 14
             );
             Text(
                 24,
                 208,
                 L"\ub4f1\uc744 \ub3cc\ub9b0 \uc774\ub4e4 " + std::to_wstring(level.opponents),
-                Color(.53f, .23f, .17f),
+                PixelUi::Health(),
                 14
             );
         }
         MiniMap(width - 186, 112);
-        PaperPanel(0, height - 64, width, 64);
+        PaperPanel(14, height - 58, 280, 48);
+        PaperPanel(300, height - 58, 414, 48);
+        PaperPanel(width - 224, height - 58, 210, 48);
         Text(
             24,
             height - 49,
@@ -883,7 +888,7 @@ public:
         wchar_t cadence[64] = {};
         swprintf_s(cadence, L"\ubc1c\uc0ac \uac04\uaca9 %.2f\ucd08", LevelOne::Cooldown(level));
         Text(310, height - 49, cadence, PixelUi::Ink(), 15);
-        Bar(310, height - 20, 164, 1 - level.shotTimer / LevelOne::Cooldown(level), Color(.69f, .67f, .42f));
+        Bar(310, height - 20, 164, 1 - level.shotTimer / LevelOne::Cooldown(level), PixelUi::Gold());
         Text(
             522,
             height - 49,
@@ -1035,7 +1040,7 @@ private:
         const float bw = std::min(540.f, width - 360);
         const float bx = (width - bw) * .5f;
         const bool enraged = level.phaseTwo;
-        Color stageColor = enraged ? Color(.49f, .18f, .13f) : PixelUi::Muted();
+        Color stageColor = enraged ? PixelUi::Health() : PixelUi::Muted();
         std::wstring stage = enraged ? L"2\ub2e8\uacc4 \u00b7 \ubd84\ub178" : L"1\ub2e8\uacc4 \u00b7 50% \ubd84\ub178";
         if (boss.windup > 0)
         {
@@ -1056,14 +1061,14 @@ private:
         }
         Text(bx, 115, name, PixelUi::Ink(), 18);
         Text(bx, 143, stage, stageColor, 14);
-        Bar(bx, 168, bw, boss.health / boss.maxHealth, enraged ? Color(.94f, .33f, .20f) : Color(.74f, .32f, .24f));
+        Bar(bx, 168, bw, boss.health / boss.maxHealth, enraged ? Color(.96f, .37f, .25f) : PixelUi::Health());
         Rect(bx + bw * .5f - 1, 166, 2, 9, Color(.95f, .75f, .56f));
     }
 
     void DrawRaidHud(const LevelOne::Enemy* boss)
     {
         const float remaining = std::max(0.f, LevelOne::RaidTimeLimit - level.elapsed);
-        const Color timerColor = remaining <= 15 ? Color(.52f, .18f, .12f) : PixelUi::Accent();
+        const Color timerColor = remaining <= 15 ? PixelUi::Health() : PixelUi::Accent();
         std::wstring objective = L"\uc2b5\uaca9\ub300\ub97c \ub9c9\uc544\ub77c";
         if (level.bossState == 1)
         {
@@ -1410,10 +1415,7 @@ private:
 
     void PaperPanel(float x, float y, float w, float h)
     {
-        PixelUi::Panel([this](float px, float py, float pw, float ph, Color color)
-        {
-            Rect(px, py, pw, ph, color);
-        }, x, y, w, h);
+        PixelUi::Panel(scene.r, scale, x, y, w, h);
     }
 
     void Bar(float x, float y, float w, float fill, Color color)
@@ -1427,10 +1429,7 @@ private:
     Color ButtonSurface(float x, float y, float w, float h, PixelUi::Tone tone)
     {
         const bool hover = mx >= x && mx < x + w && my >= y && my < y + h;
-        return PixelUi::Button([this](float px, float py, float pw, float ph, Color color)
-        {
-            Rect(px, py, pw, ph, color);
-        }, x, y, w, h, tone, hover);
+        return PixelUi::Button(scene.r, scale, x, y, w, h, tone, hover);
     }
 
     void Button(float x, float y, float w, float h, const std::wstring& label, Command command)
@@ -1453,7 +1452,7 @@ private:
     void MiniMap(float x, float y)
     {
         PaperPanel(x - 11, y - 11, 177, 177);
-        Rect(x - 3, y - 3, 161, 161, Color(.23f, .18f, .13f));
+        Rect(x - 3, y - 3, 161, 161, PixelUi::Inset());
         auto mapPoint = [&](double gx, double gy)
         {
             auto p = IsometricView::Project({gx, gy, 0});
@@ -1467,7 +1466,7 @@ private:
                 auto a = mapPoint(gx - .5, gy - .5), b = mapPoint(gx + .5, gy - .5);
                 auto c = mapPoint(gx + .5, gy + .5), d = mapPoint(gx - .5, gy + .5);
                 Color color =
-                    level.blocked[cy * LevelOne::MapSize + cx] ? Color(.30f, .32f, .27f) : Color(.15f, .23f, .17f);
+                    level.blocked[cy * LevelOne::MapSize + cx] ? Color(.30f, .36f, .28f) : Color(.17f, .23f, .26f);
                 scene.r.Triangle(
                     (float)a.x * scale,
                     (float)a.y * scale,
@@ -1509,6 +1508,6 @@ private:
         {
             marker(LevelOne::CenterOf(LevelOne::Center, LevelOne::Center + 9), Color(1, .65f, .3f), 7);
         }
-        marker(level.p, Color(.88f, .95f, .80f), 5);
+        marker(level.p, PixelUi::Accent(), 5);
     }
 };

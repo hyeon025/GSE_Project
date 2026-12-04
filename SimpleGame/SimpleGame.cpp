@@ -60,7 +60,7 @@ PlayerProfile g_ProfileDraft;
 int g_ProfileField = 0;
 bool g_ProfileSelected = false;
 CharacterFacing g_ProfileFacing = CharacterFacing::Front;
-Ability g_Secondary = Matter;
+Ability g_Secondary = AbilityCount;
 int g_MouseX = 0, g_MouseY = 0;
 bool g_Dialog = false, g_DeathConfirm = false, g_SaveBlocked = false, g_Focused = true;
 bool g_NpcEconomy = false;
@@ -106,9 +106,7 @@ enum Action
     DeathAccept,
     CastInnate,
     CastAdjacent,
-    SelectMind,
-    SelectMatter,
-    UseBread,
+    UseBread = 12,
     Repair = 20,
     Rest,
     PickHerb,
@@ -165,6 +163,7 @@ enum Action
     AvatarExpression = 260,
     AvatarOutfit = 280,
     AvatarCloth = 300,
+    SelectTrainingFirst = 320,
     AffinitySelect = 1000
 };
 
@@ -233,7 +232,7 @@ void Box(float x, float y, float w, float h, Color c)
 
 void PaperPanel(float x, float y, float w, float h)
 {
-    PixelUi::Panel(Box, x, y, w, h);
+    PixelUi::Panel(*g_Renderer, g_UiScale, x, y, w, h);
 }
 
 void Line(float ax, float ay, float bx, float by, float width, Color c)
@@ -614,15 +613,17 @@ std::vector<Choice> Choices()
             else if (st.stage == 1)
             {
                 const auto lesson = PilgrimLesson(p, s.ability);
-                if (st.trained || lesson == AbilityCount)
+                const int gain = TrainingGain(p, lesson);
+                if (!gain)
                 {
                     c.push_back({L"\ub354 \ubc30\uc6b8 \uc218 \uc788\ub294 \uae30\uc220\uc774 \uc5c6\ub2e4", Train, false});
                 }
                 else
                 {
                     c.push_back({std::wstring(AbilityName(lesson)) +
-                                     L" \uacc4\uc5f4 \uc218\ub828  \u00b7  \ube75 1, \uae30\ub825 25",
-                                 Train, p.bread > 0 && p.stamina >= 25});
+                                     L" \uc218\ub828 +" + std::to_wstring(gain) +
+                                     L"  \u00b7  \ube75 1, \uae30\ub825 25",
+                                 Train, p.bread > 0 && p.stamina >= PilgrimTrainingCost});
                 }
             }
             break;
@@ -999,9 +1000,13 @@ void Act(int action)
         AbilityUse(action == CastAdjacent);
         return;
     }
-    if (action == SelectMind || action == SelectMatter)
+    if (action >= SelectTrainingFirst && action < SelectTrainingFirst + AbilityCount)
     {
-        g_Secondary = action == SelectMind ? Mind : Matter;
+        const auto ability = (Ability)(action - SelectTrainingFirst);
+        if (!InCombat() && g_Panel == 2 && g_World.player.training[ability] > 0)
+        {
+            g_Secondary = ability;
+        }
         return;
     }
     if (action == Close)
@@ -1179,7 +1184,7 @@ void Act(int action)
         if (action == TrainNpc)
         {
             Affinity::Apply(g_World, n, Affinity::Training);
-            p.training[n.ability] = 1;
+            p.training[n.ability] += TrainingGain(p, n.ability);
             g_Secondary = n.ability;
             p.stamina -= 25;
             g_World.Record(Learned);
@@ -1327,12 +1332,12 @@ void Act(int action)
                 break;
             case Train:
             {
-                const auto lesson = TrainWithPilgrim(g_World, s);
-                if (lesson == AbilityCount) return;
+                const auto lesson = PilgrimLesson(p, s.ability);
+                const int gain = TrainWithPilgrim(g_World, s);
+                if (!gain) return;
                 g_Secondary = lesson;
-                Notify(
-                    L"\uc21c\ub840\uc790\uac00 \uc790\uc2e0\uc758 \uc791\uc740 \uae30\uc220\uc744 \ub098\ub234\uc2b5\ub2c8\ub2e4."
-                );
+                Notify(std::wstring(AbilityName(lesson)) + L" \uc219\ub828\ub3c4 +" + std::to_wstring(gain) +
+                       L"  (" + std::to_wstring(p.training[lesson]) + L"/" + std::to_wstring(MaxProficiency) + L")");
                 break;
             }
         }
@@ -1348,90 +1353,139 @@ void Act(int action)
     Persist();
 }
 
+const wchar_t* LearnedActionName(Ability ability)
+{
+    switch (ability)
+    {
+        case Body: return L"\uac15\ud0c0";
+        case Sense: return L"\uae30\ucc99 \uac10\uc9c0";
+        case Mind: return L"\uace0\uc694\ud55c \ud638\ud761";
+        case Fate: return L"\uc9d5\uc870 \uc77d\uae30";
+        case Matter: return L"\ubd88\uc528 \uc0b4\ub9ac\uae30";
+        case Life: return L"\uc0dd\uba85 \ud68c\ubcf5";
+        default: return L"\ubcf4\uc870 \ub2a5\ub825";
+    }
+}
+
 void AbilityUse(bool secondary)
 {
-    if (g_Dialog || g_Panel)
+    if (g_Dialog || g_Panel || InCombat()) return;
+    auto& p = g_World.player;
+    const auto ability = secondary ? g_Secondary : Fate;
+    const int proficiency = ability < AbilityCount ? p.training[ability] : 0;
+    if (secondary && !proficiency)
     {
+        Notify(L"\ubc30\uc6b4 \ubcf4\uc870 \ub2a5\ub825\uc744 \uc120\ud0dd\ud558\uc138\uc694.");
         return;
     }
-    auto& p = g_World.player;
-    if (p.stamina < 25)
+    const float cost = secondary ? LearnedAbilityCost(proficiency) : 25.f;
+    if (p.stamina < cost)
     {
         Notify(L"\uae30\ub825\uc774 \ubd80\uc871\ud569\ub2c8\ub2e4.");
         return;
     }
-    if (!secondary)
+
+    switch (ability)
     {
-        p.stamina -= 25;
-        double best = 1e20;
-        Site nearest = GetSite(0, 0);
-        for (const auto& s : g_Sites)
-        {
-            auto st = State(g_World, s.key);
-            if ((s.kind == Relic || s.kind == Cache) && st.stage == 0 && Distance(s.p, p.p) < best)
+        case Body:
+            if (!WorldCombat::Fire(g_World, true, LearnedStrikeBonus(proficiency)))
             {
-                best = Distance(s.p, p.p);
-                nearest = s;
+                Notify(L"\uacf5\uaca9\ud560 \ub3d9\ubb3c\uc774 \uac00\uae4c\uc774 \uc788\uace0 \ubb34\uae30\uac00 \uc900\ube44\ub410\uc744 \ub54c \uac15\ud0c0\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.");
+                return;
             }
-        }
-        if (best < 1e19)
+            Notify(L"\uc721\uccb4 \ub2a5\ub825\uc73c\ub85c \uac15\ud0c0\ud588\uc2b5\ub2c8\ub2e4.");
+            break;
+        case Mind:
+        case Life:
         {
-            auto q = g_Scene->Project(nearest.p);
-            std::wstring direction =
-                std::abs(q.x - g_Width * .5) > std::abs(q.y - g_Height * IsometricView::AnchorY)
-                    ? (q.x > g_Width * .5 ? L"\ub3d9\ucabd" : L"\uc11c\ucabd")
-                    : (q.y > g_Height * IsometricView::AnchorY ? L"\ub0a8\ucabd" : L"\ubd81\ucabd");
-            Notify(
-                direction +
-                L"\uc5d0\uc11c \uc544\uc9c1 \uc0ac\ub77c\uc9c0\uc9c0 \uc54a\uc740 \ud754\uc801\uc774 \ub290\uaef4\uc9d1\ub2c8\ub2e4."
-            );
+            const float restored = std::min(100.f - p.health, LearnedHealing(ability, proficiency));
+            if (restored <= 0)
+            {
+                Notify(L"\uccb4\ub825\uc774 \uac00\ub4dd \ucc3c\uc2b5\ub2c8\ub2e4.");
+                return;
+            }
+            p.health += restored;
+            Notify(std::wstring(LearnedActionName(ability)) + L" \u00b7 \uccb4\ub825 +" + std::to_wstring((int)std::ceil(restored)));
+            break;
         }
-        else
+        case Matter:
         {
-            Notify(
-                L"\uac00\uae4c\uc6b4 \uacf3\uc5d0\uc11c\ub294 \uc0c8\ub85c\uc6b4 \uc9d5\uc870\uac00 \ub290\uaef4\uc9c0\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4."
-            );
+            RefreshTargets();
+            if (g_TargetKind != 1 || g_Sites[g_TargetIndex].kind != Camp ||
+                State(g_World, g_Sites[g_TargetIndex].key).stage)
+            {
+                Notify(L"\ubd88\uc774 \uaebc\uc9c4 \uc57c\uc601\uc9c0 \uac00\uae4c\uc774\uc5d0\uc11c \ubd88\uc528\ub97c \uc0b4\ub9b4 \uc218 \uc788\uc2b5\ub2c8\ub2e4.");
+                return;
+            }
+            const int wood = LearnedKindlingCost(proficiency);
+            if (p.wood < wood)
+            {
+                Notify(L"\ubd88\uc528\ub97c \uc0b4\ub9ac\ub824\uba74 \ubaa9\uc7ac " + std::to_wstring(wood) + L"\uac1c\uac00 \ud544\uc694\ud569\ub2c8\ub2e4.");
+                return;
+            }
+            p.wood -= wood;
+            g_World.states[g_Sites[g_TargetIndex].key].stage = 1;
+            p.echo[6] += 5;
+            g_World.Record(Repaired);
+            Notify(L"\ubb3c\uc9c8 \ub2a5\ub825\uc73c\ub85c \uc57c\uc601\uc9c0\uc758 \ubd88\uc528\ub97c \uc0b4\ub838\uc2b5\ub2c8\ub2e4.");
+            break;
         }
-    }
-    else if (g_Secondary == Matter && p.training[Matter])
-    {
-        RefreshTargets();
-        if (g_TargetKind != 1 || g_Sites[g_TargetIndex].kind != Camp ||
-            State(g_World, g_Sites[g_TargetIndex].key).stage)
+        case Sense:
+        case Fate:
         {
-            Notify(
-                L"\ubd88\uc774 \uaebc\uc9c4 \uc57c\uc601\uc9c0 \uac00\uae4c\uc774\uc5d0\uc11c \ubd88\uc528\ub97c \ub2e4\ub8f0 \uc218 \uc788\uc2b5\ub2c8\ub2e4."
-            );
+            Vec nearest;
+            double best = ability == Sense ? 120.0 + 9 * proficiency : 1e20;
+            bool found = false;
+            const auto consider = [&](Vec position)
+            {
+                const double distance = Distance(position, p.p);
+                if (distance < best)
+                {
+                    best = distance;
+                    nearest = position;
+                    found = true;
+                }
+            };
+
+            if (ability == Sense)
+            {
+                for (const auto& animal : g_World.wildlife)
+                {
+                    if (animal.health > 0) consider(animal.actor.p);
+                }
+            }
+            else
+            {
+                const auto nearby = secondary ? Sites(p.p, 1 + proficiency / 20) : g_Sites;
+                for (const auto& site : nearby)
+                {
+                    if ((site.kind == Relic || site.kind == Cache) && State(g_World, site.key).stage == 0)
+                    {
+                        consider(site.p);
+                    }
+                }
+            }
+
+            if (found)
+            {
+                const auto offset = IsometricView::Project({nearest.x - p.p.x, nearest.y - p.p.y, 0});
+                const wchar_t* direction = std::abs(offset.x) > std::abs(offset.y)
+                    ? (offset.x > 0 ? L"\ub3d9\ucabd" : L"\uc11c\ucabd")
+                    : (offset.y > 0 ? L"\ub0a8\ucabd" : L"\ubd81\ucabd");
+                Notify(std::wstring(direction) + (ability == Sense ? L"\uc5d0\uc11c \ub3d9\ubb3c\uc758 \uae30\ucc99\uc774 \ub290\uaef4\uc9d1\ub2c8\ub2e4." :
+                    L"\uc5d0\uc11c \uc0ac\ub77c\uc9c0\uc9c0 \uc54a\uc740 \ud754\uc801\uc774 \ub290\uaef4\uc9d1\ub2c8\ub2e4."));
+            }
+            else
+            {
+                Notify(ability == Sense ? L"\uac10\uc9c0 \ubc94\uc704\uc5d0 \ub3d9\ubb3c\uc774 \uc5c6\uc2b5\ub2c8\ub2e4." :
+                    L"\uac00\uae4c\uc6b4 \uacf3\uc5d0\uc11c \uc0c8\ub85c\uc6b4 \uc9d5\uc870\uac00 \ub290\uaef4\uc9c0\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4.");
+            }
+            break;
+        }
+        default:
             return;
-        }
-        if (p.wood < 1)
-        {
-            Notify(L"\uc57d\ud55c \ubd88\uc528\uc5d0\ub3c4 \ubaa9\uc7ac 1\uac1c\ub294 \ud544\uc694\ud569\ub2c8\ub2e4.");
-            return;
-        }
-        --p.wood;
-        p.stamina -= 25;
-        g_World.states[g_Sites[g_TargetIndex].key].stage = 1;
-        p.echo[6] += 5;
-        g_World.Record(Repaired);
-        Notify(L"\uc57d\ud55c \ubb3c\uc9c8 \ub2a5\ub825\uc73c\ub85c \ubd88\uc528\ub97c \uc0b4\ub838\uc2b5\ub2c8\ub2e4."
-        );
     }
-    else if (g_Secondary == Mind && p.training[Mind])
-    {
-        p.stamina -= 25;
-        p.health = std::min(100.f, p.health + 5);
-        Notify(
-            L"\ud638\ud761\uc744 \uac00\ub2e4\ub4ec\uc5b4 \uc791\uc740 \uc0c1\ucc98\ub97c \ub2e4\uc2a4\ub838\uc2b5\ub2c8\ub2e4."
-        );
-    }
-    else
-    {
-        Notify(
-            L"\uc544\uc9c1 \uc778\uc811 \uacc4\uc5f4 \ub2a5\ub825\uc744 \ubc30\uc6b0\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4."
-        );
-        return;
-    }
+    p.stamina -= cost;
     g_World.dirty = true;
     Persist();
 }
@@ -1499,7 +1553,19 @@ void AddButton(float x, float y, float w, float h, const std::wstring& label, in
             tone = Tone::Red;
             break;
     }
-    const Color ink = PixelUi::Button(Box, x, y, w, h, tone, Hover(x, y, w, h), enabled);
+    const Color ink = PixelUi::Button(*g_Renderer, g_UiScale, x, y, w, h, tone, Hover(x, y, w, h), enabled);
+    if (action == StoryBattle)
+    {
+        const float cy = y + h * .5f;
+        const Color blade = PixelUi::Gold();
+        Line(x + 13, cy - 7, x + 27, cy + 7, 2, blade);
+        Line(x + 27, cy - 7, x + 13, cy + 7, 2, blade);
+        Line(x + 21, cy + 6, x + 26, cy + 1, 1.5f, blade);
+        Line(x + 14, cy + 1, x + 19, cy + 6, 1.5f, blade);
+        Text(x + 36, cy - 10, label, ink, 15);
+        PixelUi::Keycap(*g_Renderer, g_UiScale, x + w - 39, cy - 10, 28, 20, L"F1");
+        return;
+    }
     Text(PixelUi::ButtonLabelX(x, w, label, 15), y + (h - 20) * .5f, label, ink, 15);
 }
 
@@ -1508,9 +1574,9 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
     static constexpr int pixels = 12;
     static const char* const sprites[][pixels] = {
         {
-            "............", "............", ".....111....", "...1122311..",
-            "..12344331..", ".1234354321.", ".1343344321.", ".1334432321.",
-            ".1223333221.", "..11222211..", "....1111....", "............"
+            "............", ".......111..", ".....112431.", "....1244441.",
+            "...12435431.", "..124434431.", "..14354431..", ".12444431...",
+            ".1344431....", ".123331.....", "..1111......", "............"
         },
         {
             "............", ".......11...", "......1431..", "...11.1431..",
@@ -1518,9 +1584,9 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
             "..112511431.", ".134251331..", "..11151111..", ".....1......"
         },
         {
-            "............", "....1111....", "...123331...", "..12333311..",
-            ".1243333241.", ".1243232431.", ".1123234341.", "..132324431.",
-            "..123244321.", "...11223211.", ".....1111...", "............"
+            "............", ".......111..", "......13331.", ".....133321.",
+            "....133321..", "...13332111.", "..1444213331", ".14541133321",
+            ".1442133321.", "..11144421..", "...145411...", "....111....."
         },
         {
             "......11....", ".....1451...", "....145341..", "...1454331..",
@@ -1530,9 +1596,9 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
     };
     static const Color palettes[][5] = {
         {{.18f,.095f,.055f}, {.44f,.23f,.11f}, {.66f,.39f,.17f}, {.86f,.60f,.27f}, {.96f,.76f,.41f}},
-        {{.09f,.14f,.09f}, {.25f,.34f,.16f}, {.38f,.52f,.25f}, {.65f,.72f,.37f}, {.63f,.47f,.25f}},
+        {{.09f,.14f,.09f}, {.23f,.38f,.14f}, {.40f,.60f,.25f}, {.63f,.78f,.37f}, {.63f,.47f,.25f}},
         {{.15f,.09f,.055f}, {.36f,.22f,.13f}, {.53f,.34f,.20f}, {.73f,.55f,.32f}, {.83f,.65f,.42f}},
-        {{.13f,.13f,.20f}, {.27f,.26f,.43f}, {.45f,.43f,.61f}, {.67f,.64f,.79f}, {.87f,.79f,.94f}}
+        {{.12f,.21f,.29f}, {.26f,.39f,.45f}, {.46f,.63f,.68f}, {.65f,.78f,.82f}, {.84f,.91f,.91f}}
     };
     g_Renderer->CachedMesh(Renderer::MeshKind::InventoryIcon, slot, x * g_UiScale, y * g_UiScale,
         size * g_UiScale / pixels, opacity, [slot]
@@ -1558,27 +1624,14 @@ bool DrawInventorySlot(float x, float y, float size, int slot, bool detailed = f
     const int item = g_World.player.inventory[slot];
     const bool hover = (detailed || g_Panel != InventoryPanel) && Hover(x, y, size, size);
     g_Buttons.push_back({x, y, size, size, InventorySlotFirst + slot, true, L""});
-    const Color edge = detailed ? Color(.245f, .177f, .128f) : Color(.31f, .22f, .15f);
-    const Color bronze = detailed ? Color(.51f, .386f, .255f) : Color(.64f, .47f, .29f);
-    const Color selected(.86f, .68f, .42f);
-    if (detailed)
-    {
-        Box(x, y, size, size, hover ? Color(.245f, .182f, .14f) : Color(.159f, .123f, .099f));
-    }
-    else
-    {
-        Box(x + 2, y + 3, size, size, Color(.045f, .035f, .028f, .65f));
-        Box(x, y, size, size, hover ? Color(.24f, .19f, .14f) : Color(.155f, .122f, .096f));
-    }
-    PixelUi::Frame(Box, x, y, size, size, 2, edge, bronze);
-    if (slot == g_InventorySlot || hover)
-    {
-        const Color highlight = slot == g_InventorySlot ? selected : bronze;
-        PixelUi::Frame(Box, x + 2, y + 2, size - 4, size - 4, 1, highlight, highlight);
-    }
+    const bool selected = slot == g_InventorySlot;
+    const Color fill = selected || hover ? Color(.10f, .23f, .29f, .98f) : PixelUi::Inset();
+    const Color edge = selected ? g_Accent : hover ? g_Muted : PixelUi::Edge();
+    PixelUi::Panel(*g_Renderer, g_UiScale, x, y, size, size, fill, edge, 7);
     if (!detailed)
     {
-        Text(x + 5, y + 3, std::to_wstring(slot + 1), Color(.73f, .63f, .48f), 10);
+        PixelUi::Keycap(*g_Renderer, g_UiScale, x + (size - 22) * .5f, y - 6, 22, 16,
+                        std::to_wstring(slot + 1), selected);
     }
     const int count = InventoryQuantity(g_World.player, item);
     if (count <= 0 || (detailed && slot == g_InventoryDrag))
@@ -1595,8 +1648,8 @@ bool DrawInventorySlot(float x, float y, float size, int slot, bool detailed = f
     const auto amount = std::to_wstring(count);
     const int textSize = std::min(14, (int)((size - 12) / (amount.size() * .61f)));
     const float amountWidth = amount.size() * textSize * .61f;
-    Box(x + size - amountWidth - 9, y + size - 17, amountWidth + 6, 14, Color(.08f, .06f, .045f, .88f));
-    Text(x + size - amountWidth - 6, y + size - 18, amount, Color(.95f, .87f, .73f), textSize);
+    Box(x + size - amountWidth - 9, y + size - 17, amountWidth + 6, 14, PixelUi::Inset());
+    Text(x + size - amountWidth - 6, y + size - 18, amount, g_Ink, textSize);
     return hover;
 }
 
@@ -1605,11 +1658,9 @@ void DrawInventoryTooltip(int item, float centerX, float bottom)
     constexpr float width = 284, height = 91;
     const float x = std::max(8.f, std::min(UiWidth() - width - 8, centerX - width * .5f));
     const float y = std::max(8.f, bottom - height);
-    const Color edge(.37f, .26f, .17f);
-    Box(x, y, width, height, Color(.14f, .108f, .086f, .98f));
-    PixelUi::Frame(Box, x, y, width, height, 2, edge, Color(.68f, .5f, .3f));
-    Text(x + 14, y + 8, InventoryItems[item - 1].name, Color(.94f, .77f, .51f), 17);
-    Wrap(x + 14, y + 35, width - 28, InventoryItems[item - 1].description, Color(.90f, .84f, .72f), 14);
+    PaperPanel(x, y, width, height);
+    Text(x + 14, y + 8, InventoryItems[item - 1].name, PixelUi::Gold(), 17);
+    Wrap(x + 14, y + 35, width - 28, InventoryItems[item - 1].description, g_Ink, 14);
 }
 
 void DrawInventoryHotbar(float footerHeight)
@@ -1628,6 +1679,8 @@ void DrawInventoryHotbar(float footerHeight)
         DrawInventoryTooltip(g_World.player.inventory[hovered], x + hovered * step + size * .5f, y - 7);
     }
     else if (!g_Panel && !g_Dialog && g_SleepTimer <= 0 && HoldingBread() &&
+             (InCombat() ? CanEatBread(g_World.player, CurrentLevel().health, LevelOne::MaxHealth(CurrentLevel())) :
+                           CanEatBread(g_World.player, g_World.player.health, 100.f)) &&
              (InCombat() || (!NearbyHomeAction() && (g_World.player.indoors || g_TargetKind < 0))))
     {
         PaperPanel(UiWidth() * .5f - 52, y - 28, 104, 24);
@@ -1644,15 +1697,7 @@ void DrawInventory()
     constexpr float width = (InventoryColumns - 1) * step + slotSize + 2 * padding;
     constexpr float height = (InventoryRows - 1) * step + slotSize + 2 * padding;
     const float x = std::max(386.f, (UiWidth() - width) * .5f), y = (UiHeight() - height) * .5f - 24;
-    Box(x + 4, y + 6, width, height, Color(.049f, .036f, .029f, .66f));
-    Box(x, y, width, height, Color(.253f, .178f, .125f));
-    const Color outline(.088f, .061f, .048f);
-    PixelUi::Frame(Box, x, y, width, height, 2, outline, outline);
-    PixelUi::Frame(Box, x + 2, y + 2, width - 4, height - 4, 3,
-                  Color(.346f, .244f, .161f), Color(.57f, .43f, .274f));
-    Box(x + 9, y + 9, width - 18, height - 18, Color(.296f, .212f, .153f));
-    PixelUi::Frame(Box, x + 9, y + 9, width - 18, height - 18, 2,
-                  Color(.199f, .149f, .113f), Color(.45f, .329f, .209f));
+    PaperPanel(x, y, width, height);
     for (int slot = 0; slot < InventoryCapacity; ++slot)
     {
         const float slotX = x + padding + slot % InventoryColumns * step;
@@ -1672,7 +1717,7 @@ void IconButton(float x, float y, int action, const std::wstring& label)
     g_Buttons.push_back({x, y, 40, 40, action, true, label});
     const bool hover = Hover(x, y, 40, 40);
     const Color c = PixelUi::Button(
-        Box, x, y, 40, 40, action == SaveNow ? PixelUi::Tone::Blue : PixelUi::Tone::Gold, hover
+        *g_Renderer, g_UiScale, x, y, 40, 40, action == SaveNow ? PixelUi::Tone::Blue : PixelUi::Tone::Gold, hover
     );
     if (action == SaveNow)
     {
@@ -1712,10 +1757,26 @@ void Bar(float x, float y, float w, float value, Color c)
     PixelUi::Meter(Box, x, y - 2, w, 9, value / 100.f, c);
 }
 
+Color HouseMarkerColor()
+{
+    return Color(.49f, .83f, .81f);
+}
+
+void DrawHouseGlyph(float x, float y)
+{
+    const Color ink = HouseMarkerColor();
+    Line(x - 7, y - 1, x, y - 7, 2, ink);
+    Line(x, y - 7, x + 7, y - 1, 2, ink);
+    Box(x - 4, y - 1, 8, 6, ink);
+    Box(x - 1, y + 2, 2, 3, PixelUi::Inset());
+}
+
 void Map(const Vec* questTarget)
 {
-    float x = UiWidth() - 216, y = 106, size = 192;
-    PaperPanel(x - 8, y - 8, size + 16, size + 42);
+    constexpr float y = 84, size = 192;
+    const float x = UiWidth() - 216;
+    PaperPanel(x - 8, y - 8, size + 16, size + 16);
+    Box(x, y, size, size, PixelUi::Inset());
     // The mask depends only on the exact map center. Keep every moving frame's
     // samples unchanged, but avoid 2,304 road queries per idle frame.
     static std::array<bool, 48 * 48> roads = {};
@@ -1738,21 +1799,28 @@ void Map(const Vec* questTarget)
     }
     for (int iy = 0; iy < 48; ++iy)
     {
-        for (int ix = 0; ix < 48; ++ix)
+        for (int ix = 0; ix < 48;)
         {
-            Box(x + ix * 4, y + iy * 4, 4, 4, roads[iy * 48 + ix] ? Color(.39f, .40f, .33f) : Color(.16f, .21f, .18f));
+            const int first = ix++;
+            if (!roads[iy * 48 + first]) continue;
+            while (ix < 48 && roads[iy * 48 + ix]) ++ix;
+            Box(x + first * 4, y + iy * 4, (ix - first) * 4.f, 4, Color(.58f, .55f, .41f));
         }
     }
-    auto mark = [&](Vec p, Color c, float radius)
+    const auto localPoint = [&](Vec p)
     {
         double dx = p.x - g_World.player.p.x, dy = p.y - g_World.player.p.y;
         auto projected = IsometricView::Project({dx, dy, 0});
-        float mx = (float)(projected.x / 3), my = (float)(projected.y / 3);
-        if (std::abs(mx) < 90 && std::abs(my) < 90)
+        return Vec(projected.x / 3, projected.y / 3);
+    };
+    const auto mark = [&](Vec p, Color c, float radius)
+    {
+        const auto point = localPoint(p);
+        if (std::abs(point.x) < 90 && std::abs(point.y) < 90)
         {
             g_Renderer->Ellipse(
-                (x + 96 + mx) * g_UiScale,
-                (y + 96 + my) * g_UiScale,
+                (float)(x + 96 + point.x) * g_UiScale,
+                (float)(y + 96 + point.y) * g_UiScale,
                 radius * g_UiScale,
                 radius * g_UiScale,
                 c,
@@ -1760,9 +1828,45 @@ void Map(const Vec* questTarget)
             );
         }
     };
+    const int tileX = (int)std::floor(g_World.player.p.x / 32);
+    const int tileY = (int)std::floor(g_World.player.p.y / 32);
+    static Key treeTile = {std::numeric_limits<int>::min(), std::numeric_limits<int>::min()};
+    static std::vector<Vec> trees;
+    if (treeTile != Key(tileX, tileY))
+    {
+        treeTile = {tileX, tileY};
+        trees.clear();
+        for (int ty = tileY - 16; ty <= tileY + 16; ++ty)
+        {
+            for (int tx = tileX - 16; tx <= tileX + 16; ++tx)
+            {
+                if ((Hash(tx, ty, 37) / 101) % 3 == 0 && Obstacle(tx, ty))
+                {
+                    trees.emplace_back(tx * 32.0 + 16, ty * 32.0 + 16);
+                }
+            }
+        }
+    }
+    const Color tree(.33f, .39f, .28f);
+    for (const auto& treePosition : trees)
+    {
+        mark(treePosition, tree, 4.f);
+    }
+    for (int village = 0; village < Society::VillageCount; ++village)
+    {
+        if (Distance(VillageCenter(village), g_World.player.p) > HouseExtent + 480) continue;
+        for (int plot = 0; plot < Society::HousingCapacity; ++plot)
+        {
+            const auto point = localPoint(HousePosition(village, plot));
+            if (std::abs(point.x) < 88 && std::abs(point.y) < 88)
+            {
+                Box((float)(x + 92 + point.x), (float)(y + 93 + point.y), 8, 6, Color(.47f, .50f, .47f));
+            }
+        }
+    }
     for (const auto& s : g_Sites)
     {
-        mark(s.p, s.kind == Wounded ? Color(.43f, .74f, .65f) : g_Accent, 2.5f);
+        mark(s.p, s.kind == Wounded ? PixelUi::Positive() : PixelUi::Gold(), 2.5f);
     }
     for (const auto& n : g_World.npcs)
     {
@@ -1775,7 +1879,6 @@ void Map(const Vec* questTarget)
     {
         mark(VillageCenter(village), Color(.88f, .81f, .52f), 5);
     }
-    mark(PlayerHouseEntrance(), Color(.68f, .80f, .98f), 4);
     if (questTarget)
     {
         const auto offset =
@@ -1786,22 +1889,39 @@ void Map(const Vec* questTarget)
         Box(mx - 5, my - 5, 10, 10, Color(.13f, .10f, .08f));
         Box(mx - 3, my - 3, 6, 6, Color(.89f, .72f, .52f));
     }
-    const Color mapInk(1.f, .95f, .76f);
-    mark(g_World.player.p, mapInk, 3.5f);
+    const Color mapInk = PixelUi::Gold();
+    mark(g_World.player.p, PixelUi::Inset(), 8.f);
+    mark(g_World.player.p, g_Accent, 6.f);
+
+    const auto house = localPoint(PlayerHouseCenter());
+    const double edge = std::max({1.0, std::abs(house.x) / 75, house.y / 75, -house.y / 55});
+    const float houseX = x + 96 + (float)(house.x / edge);
+    const float houseY = y + 96 + (float)(house.y / edge);
+    const bool besidePlayer = std::hypot(house.x, house.y) < 21;
+    const float badgeX = besidePlayer ? x + 96 + (house.x < 0 ? -26.f : 26.f) : houseX;
+    const Color houseColor = HouseMarkerColor();
+    if (besidePlayer)
+    {
+        Line(houseX, houseY, badgeX, houseY, 1, houseColor);
+    }
+    else if (edge > 1)
+    {
+        const double distance = std::hypot(house.x, house.y);
+        const float dx = (float)(house.x / distance), dy = (float)(house.y / distance);
+        const float tipX = houseX + dx * 17, tipY = houseY + dy * 17;
+        Line(tipX - dx * 5 - dy * 4, tipY - dy * 5 + dx * 4, tipX, tipY, 2, houseColor);
+        Line(tipX, tipY, tipX - dx * 5 + dy * 4, tipY - dy * 5 - dx * 4, 2, houseColor);
+    }
+    PixelUi::Panel(*g_Renderer, g_UiScale, badgeX - 11, houseY - 10, 22, 20,
+                   PixelUi::Inset(), houseColor, 4);
+    DrawHouseGlyph(badgeX, houseY + 1);
+
     auto north = IsometricView::Project({0, 1, 0});
     double northLength = std::hypot(north.x, north.y);
     float nx = (float)(north.x / northLength), ny = (float)(north.y / northLength);
     Line(x + 26, y + 28, x + 26 + nx * 12, y + 28 + ny * 12, 1.5f, mapInk);
     Text(x + 22 + nx * 20, y + 20 + ny * 20, L"N", mapInk, 13);
-    Text(
-        x,
-        y + size + 7,
-        L"\uc7ac\uc758 \uae38  \u00b7  " + std::to_wstring(Chunk(g_World.player.p.x)) + L", " +
-            std::to_wstring(Chunk(g_World.player.p.y)),
-        g_Muted,
-        14
-    );
-    Text(x + size - 17, y + size + 5, L"M", g_Accent, 17);
+    PixelUi::Keycap(*g_Renderer, g_UiScale, x + size - 26, y + 2, 24, 21, L"M");
 }
 
 void DrawWorldMap()
@@ -1813,13 +1933,13 @@ void DrawWorldMap()
     const float cx = mapX + mapWidth * .5f, cy = mapY + mapHeight * .5f;
     const Color mapInk(.87f, .88f, .80f);
     const Color playerGold(1.f, .84f, .26f);
-    const Color houseColor(.49f, .83f, .81f);
+    const Color houseColor = HouseMarkerColor();
 
     Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
     PaperPanel(x, y, width, height);
     Text(x + 20, y + 16, L"\uc6d4\ub4dc \uc9c0\ub3c4", g_Ink, 22);
     AddButton(x + width - 124, y + 14, 104, 30, L"\ub2eb\uae30  M", Close);
-    Box(mapX, mapY, mapWidth, mapHeight, Color(.18f, .24f, .21f, .94f));
+    Box(mapX, mapY, mapWidth, mapHeight, PixelUi::Inset());
     Text(mapX + 14, mapY + 10, L"N", mapInk, 15);
     Line(mapX + 18, mapY + 44, mapX + 18, mapY + 32, 2, mapInk);
 
@@ -1854,7 +1974,7 @@ void DrawWorldMap()
         const std::wstring name = Society::VillageName(village);
         const float labelX = (float)node.x - name.size() * 7.f;
         Box((float)node.x - 5, (float)node.y - 5, 10, 10, mapInk);
-        Box(labelX - 3, (float)node.y + 9, name.size() * 14.f + 6, 22, Color(.14f, .19f, .17f, .95f));
+        Box(labelX - 3, (float)node.y + 9, name.size() * 14.f + 6, 22, PixelUi::Paper());
         Text(labelX, (float)node.y + 10, name, mapInk, 14);
     }
 
@@ -1873,11 +1993,9 @@ void DrawWorldMap()
     const float lineX = playerAtLabel ? labelX + 94 : labelX;
     Line(hx, hy, lineX, labelY + 21, 2, houseColor);
     g_Renderer->Ellipse(hx * g_UiScale, hy * g_UiScale, 4 * g_UiScale, 4 * g_UiScale, houseColor, houseColor);
-    Box(labelX, labelY, 94, 26, Color(.10f, .22f, .20f));
+    PixelUi::Panel(*g_Renderer, g_UiScale, labelX, labelY, 94, 26, PixelUi::Paper(), houseColor, 5);
     Line(labelX, labelY + 25, labelX + 94, labelY + 25, 2, houseColor);
-    Line(labelX + 8, labelY + 12, labelX + 15, labelY + 6, 2, houseColor);
-    Line(labelX + 15, labelY + 6, labelX + 22, labelY + 12, 2, houseColor);
-    Box(labelX + 11, labelY + 12, 8, 6, houseColor);
+    DrawHouseGlyph(labelX + 15, labelY + 13);
     Text(labelX + 30, labelY + 2, L"\uc9d1", houseColor, 15);
 
     g_Renderer->Ellipse(px * g_UiScale, py * g_UiScale, 10 * g_UiScale, 10 * g_UiScale, g_Ink, g_Ink);
@@ -1904,7 +2022,7 @@ void SidePanel()
         for (auto i = g_World.events.rbegin() + offset; i != g_World.events.rend() && row + 64 < bottom; ++i)
         {
             row = Wrap(x + 20, row, w - 40, EventText(*i), g_Muted, 15) + 16;
-            Line(x + 20, row - 8, x + w - 20, row - 8, 1, Color(.20f, .25f, .22f));
+            Line(x + 20, row - 8, x + w - 20, row - 8, 1, PixelUi::Edge());
         }
     }
     else
@@ -1924,44 +2042,55 @@ void SidePanel()
             10;
         for (int i = 0; i < AbilityCount; ++i)
         {
-            bool innate = i == p.ability, adjacent = Adjacent(p.ability, (Ability)i);
-            std::wstring state = innate          ? L"\uc120\ucc9c"
-                                 : p.training[i] ? L"\uc57d\ud55c \ub2a5\ub825 \uc2b5\ub4dd"
-                                 : adjacent      ? L"\uc218\ub828 \uac00\ub2a5"
-                                                 : L"\uba3c \uacc4\uc5f4";
-            if (p.training[i])
+            const auto ability = (Ability)i;
+            const bool innate = ability == p.ability;
+            const int proficiency = p.training[i];
+            const std::wstring state = innate ? L"\uc120\ucc9c" :
+                std::wstring(Adjacent(p.ability, ability) ? L"\uc778\uc811" : L"\ube44\uc778\uc811") +
+                    L"  \u00b7  " + std::to_wstring(proficiency) + L"/" + std::to_wstring(MaxProficiency);
+            if (proficiency)
             {
-                g_Buttons.push_back({x + 12, row - 2, w - 24, 26, i == Mind ? SelectMind : SelectMatter, true, L""});
-                if (i == g_Secondary)
+                g_Buttons.push_back({x + 12, row - 2, w - 24, 26, SelectTrainingFirst + i, true, L""});
+                if (ability == g_Secondary)
                 {
-                    Box(x + 12, row - 2, w - 24, 26, Color(.65f, .71f, .57f, .65f));
+                    PixelUi::Panel(*g_Renderer, g_UiScale, x + 12, row - 2, w - 24, 26,
+                                   Color(.13f, .29f, .35f), g_Accent, 5);
                 }
             }
-            Text(x + 20, row, AbilityName((Ability)i), innate ? g_Accent : g_Muted, 16);
-            Text(x + 132, row, state, adjacent || innate ? g_Ink : g_Muted, 14);
+            Text(x + 20, row, AbilityName(ability), innate ? g_Accent : g_Muted, 16);
+            Text(x + 110, row, state, proficiency || innate ? g_Ink : g_Muted, 14);
             row += 28;
         }
-        if (p.training[Matter])
+        if (g_Secondary < AbilityCount && p.training[g_Secondary] > 0)
         {
-            row = Wrap(
-                x + 20,
-                row + 8,
-                w - 40,
-                L"\uc791\uc740 \ubd88\uc528: \ubaa9\uc7ac 1, \uae30\ub825 25\ub85c \uc57c\uc601\uc9c0\ub97c \ubcf5\uad6c\ud55c\ub2e4.",
-                g_Muted,
-                13
-            );
-        }
-        if (p.training[Mind])
-        {
-            Wrap(
-                x + 20,
-                row + 4,
-                w - 40,
-                L"\uace0\uc694\ud55c \ud638\ud761: \uae30\ub825 25\ub85c \uccb4\ub825 5\ub97c \ud68c\ubcf5\ud55c\ub2e4.",
-                g_Muted,
-                13
-            );
+            const int proficiency = p.training[g_Secondary];
+            Text(x + 20, row + 8, std::wstring(LearnedActionName(g_Secondary)) + L"  R  \u00b7  \uae30\ub825 " +
+                 std::to_wstring((int)LearnedAbilityCost(proficiency)), g_Ink, 15);
+            std::wstring effect;
+            switch (g_Secondary)
+            {
+                case Body:
+                    effect = L"\uc0ac\uac70\ub9ac \uc548\uc758 \ub3d9\ubb3c\uc5d0 \uac15\ud654 \uc0ac\uaca9\uc744 \ud569\ub2c8\ub2e4.";
+                    break;
+                case Sense:
+                    effect = L"\uac00\uc7a5 \uac00\uae4c\uc6b4 \ub3d9\ubb3c\uc758 \ubc29\ud5a5\uc744 \uac10\uc9c0\ud569\ub2c8\ub2e4.";
+                    break;
+                case Mind:
+                case Life:
+                    effect = L"\uccb4\ub825\uc744 \ucd5c\ub300 " +
+                        std::to_wstring((int)std::ceil(LearnedHealing(g_Secondary, proficiency))) + L" \ud68c\ubcf5\ud569\ub2c8\ub2e4.";
+                    break;
+                case Fate:
+                    effect = L"\ubcf4\uae09\ud488\uacfc \uc720\ubb3c\uc758 \ubc29\ud5a5\uc744 \uac10\uc9c0\ud569\ub2c8\ub2e4.";
+                    break;
+                case Matter:
+                    effect = L"\uc57c\uc601\uc9c0\uc758 \ubd88\uc744 \uc0b4\ub9bd\ub2c8\ub2e4. \ubaa9\uc7ac " +
+                        std::to_wstring(LearnedKindlingCost(proficiency)) + L"\uac1c\uac00 \ud544\uc694\ud569\ub2c8\ub2e4.";
+                    break;
+                default:
+                    break;
+            }
+            Wrap(x + 20, row + 33, w - 40, effect, g_Muted, 13);
         }
     }
 }
@@ -1974,7 +2103,7 @@ void AvatarPanel()
     Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
     PaperPanel(x, y, w, h);
     Text(x + 24, y + 18, L"\ud504\ub85c\ud544 \u00b7 \uc544\ubc14\ud0c0", g_Ink, 21);
-    Line(x + 270, y + 64, x + 270, y + h - 76, 1, Color(.59f, .42f, .26f));
+    Line(x + 270, y + 64, x + 270, y + h - 76, 1, PixelUi::Edge());
     Art::DrawRequest preview;
     preview.assets = Art::Assets().PlayerRecipe(g_ProfileDraft.hairShape, g_ProfileDraft.outfit);
     preview.style = g_ProfileDraft.style;
@@ -2006,19 +2135,12 @@ void AvatarPanel()
     auto field = [&](float top, const wchar_t* title, const std::wstring& text, int action, int active, float height)
     {
         Text(cx, top, title, g_Muted, 13);
-        Box(cx, top + 20, cw, height, Color(.73f, .65f, .54f, .64f));
+        PixelUi::Panel(*g_Renderer, g_UiScale, cx, top + 20, cw, height,
+                       PixelUi::Inset(), active == g_ProfileField ? g_Accent : PixelUi::Edge(), 5);
         if (active == g_ProfileField && g_ProfileSelected)
         {
-            Box(cx + 6, top + 24, cw - 12, height - 8, Color(.84f, .77f, .66f, .60f));
+            Box(cx + 6, top + 24, cw - 12, height - 8, Color(.16f, .33f, .41f, .82f));
         }
-        Line(
-            cx,
-            top + 20 + height,
-            cx + cw,
-            top + 20 + height,
-            active == g_ProfileField ? 2.f : 1.f,
-            active == g_ProfileField ? g_Accent : g_Muted
-        );
         Wrap(cx + 10, top + 25, cw - 20, text + (active == g_ProfileField ? L"|" : L""), g_Ink, 15);
         g_Buttons.push_back({cx, top + 20, cw, height, action, true, title});
     };
@@ -2109,7 +2231,7 @@ void AvatarPanel()
 
 Color AffinityColor(int score)
 {
-    return score < 0 ? Color(.50f, .17f, .14f) : score >= 25 ? Color(.18f, .36f, .21f) : g_Muted;
+    return score < 0 ? PixelUi::Health() : score >= 25 ? PixelUi::Positive() : g_Muted;
 }
 
 void AffinityPanel()
@@ -2139,7 +2261,6 @@ void AffinityPanel()
     g_Buttons.clear();
     Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
     PaperPanel(x, y, w, h);
-    Line(x, y, x + w, y, 2, g_Accent);
     Text(x + 24, y + 20, L"\ud638\uac10\ub3c4 \uc21c\uc704", g_Ink, 24);
     Text(x + 24, y + 56, L"\uc8fc\ubbfc\ubcc4 \ud638\uac10\ub3c4  \u00b7  -100 ~ +100", g_Muted, 14);
     AddButton(x + w - 110, y + 18, 86, 32, L"\ub2eb\uae30  Esc", Close);
@@ -2160,14 +2281,14 @@ void AffinityPanel()
         const auto& n = g_World.npcs[g_AffinityRanking[index]];
         float ry = y + 158 + row * 48.f;
         const Color rowTint = n.id == g_AffinitySelected
-            ? Color(.82f, .70f, .53f, .70f)
-            : Color(.73f, .65f, .54f, .64f);
+            ? Color(.14f, .29f, .35f)
+            : PixelUi::Inset();
         Box(x + 18, ry, 516, 44, rowTint);
         Text(x + 28, ry + 10, std::to_wstring(index + 1), g_Accent, 16);
         Text(x + 68, ry + 3, n.Name() + L"  #" + std::to_wstring(n.id), g_Ink, 15);
         Text(x + 68, ry + 24, std::wstring(Society::VillageName(n.life.village)) + L" \u00b7 " + Society::JobName(n.life.job), g_Muted, 11);
         Text(x + 330, ry + 4, Affinity::Signed(n.relationship) + L"  " + Affinity::Tier(n.relationship), AffinityColor(n.relationship), 14);
-        Box(x + 330, ry + 31, 176, 4, Color(.19f, .24f, .22f));
+        Box(x + 330, ry + 31, 176, 4, Color(.18f, .27f, .30f));
         float fill = n.relationship * .88f;
         Box(x + 418 + std::min(0.f, fill), ry + 31, std::abs(fill), 4, AffinityColor(n.relationship));
         Line(x + 418, ry + 29, x + 418, ry + 37, 1, g_Muted);
@@ -2178,7 +2299,7 @@ void AffinityPanel()
     Text(x + 285, y + h - 36, std::to_wstring(pages ? g_AffinityPage + 1 : 0) + L" / " + std::to_wstring(pages), g_Ink, 14);
     AddButton(x + 374, y + h - 46, 72, 30, L"\uc774\uc804", AffinityPrevious, g_AffinityPage > 0);
     AddButton(x + 456, y + h - 46, 72, 30, L"\ub2e4\uc74c", AffinityNext, g_AffinityPage + 1 < pages);
-    Line(x + 550, y + 90, x + 550, y + h - 22, 1, Color(.24f, .30f, .27f));
+    Line(x + 550, y + 90, x + 550, y + h - 22, 1, PixelUi::Edge());
     float dx = x + 574;
     if (selected)
     {
@@ -2209,7 +2330,8 @@ void DrawAffinityGain(float x, float y, float progress)
     const float opacity = std::min(1.f, (1.f - progress) * 4.f);
     y -= AffinityFeedbackRise * std::min(1.f, progress * 9.f);
     const Color glow(.98f, .84f, .48f, opacity);
-    Box(x, y, AffinityFeedbackWidth, AffinityFeedbackHeight, Color(.08f, .16f, .12f, .95f * opacity));
+    PixelUi::Panel(*g_Renderer, g_UiScale, x, y, AffinityFeedbackWidth, AffinityFeedbackHeight,
+                   Color(.076f, .137f, .181f, .95f * opacity), Color(.40f, .57f, .65f, opacity), 5);
     const float bottom = y + AffinityFeedbackHeight - 1;
     Line(x, bottom, x + AffinityFeedbackWidth, bottom, 1, Color(.60f, .82f, .55f, .84f * opacity));
     Text(x + 24, y + 3, L"\ud638\uac10\ub3c4 " + Affinity::Signed(g_AffinityFeedback.gain), glow, 15);
@@ -2218,10 +2340,20 @@ void DrawAffinityGain(float x, float y, float progress)
     Line(x + 13, y + 12 - spark, x + 13, y + 12 + spark, 1, glow);
 }
 
-constexpr float QuestCardLeft = 24;
+constexpr float QuestCardLeft = 16;
 constexpr float QuestCardWidth = 350;
 constexpr float QuestCardTop = 104;
 constexpr float PrologueCardBottom = 347;
+
+void DrawQuestHeading(float x, float y, const std::wstring& label)
+{
+    const float cx = (x + 7) * g_UiScale, cy = (y + 9) * g_UiScale, d = 6 * g_UiScale;
+    g_Renderer->Triangle(cx, cy - d, cx - d, cy, cx, cy + d, g_Accent, g_Accent, g_Accent);
+    g_Renderer->Triangle(cx, cy - d, cx, cy + d, cx + d, cy, g_Accent, g_Accent, g_Accent);
+    Text(x + 4, y, L"!", PixelUi::Inset(), 12);
+    Text(x + 21, y, label, g_Ink, 14);
+    Line(x, y + 22, QuestCardLeft + QuestCardWidth - 13, y + 22, 1, PixelUi::Edge());
+}
 
 const wchar_t* QuestDirections(const World& world)
 {
@@ -2266,18 +2398,18 @@ float DrawStoryQuest(const Vec* target)
     const int stage = g_World.story.stage;
     const std::wstring objective = Story::Objective(g_World);
     const wchar_t* directions = QuestDirections(g_World);
-    constexpr float textX = QuestCardLeft + 12, textWidth = QuestCardWidth - 24;
+    constexpr float textX = QuestCardLeft + 16, textWidth = QuestCardWidth - 32;
     const bool ending = stage == Story::EndingChoice;
     const bool canAdvance = Story::CanAdvance(g_World);
-    float bottom = Wrap(textX, 163, textWidth, objective, g_Ink, 14, false);
+    float bottom = Wrap(textX, 171, textWidth, objective, g_Ink, 14, false);
     bottom = Wrap(textX, bottom + 4, textWidth, directions, g_Muted, 13, false);
     if (target) bottom += 22;
     if (ending || canAdvance) bottom += ending ? 107 : 40;
     PaperPanel(QuestCardLeft, QuestCardTop, QuestCardWidth, bottom - QuestCardTop + 10);
 
-    Text(textX, 115, L"\uba54\uc778 \ud018\uc2a4\ud2b8", g_Accent, 12);
-    Text(textX, 137, Story::Title(stage), g_Ink, 18);
-    float row = Wrap(textX, 163, textWidth, objective, g_Ink, 14);
+    DrawQuestHeading(textX, 114, L"\uba54\uc778 \ud018\uc2a4\ud2b8");
+    Text(textX, 145, Story::Title(stage), PixelUi::Gold(), 18);
+    float row = Wrap(textX, 171, textWidth, objective, g_Ink, 14);
     row = Wrap(textX, row + 4, textWidth, directions, g_Muted, 13);
     if (target)
     {
@@ -2302,7 +2434,7 @@ void DrawPrologueGuide(const Site* site)
 {
     const int done = Story::Bits(g_World.story.villageChoices);
     PaperPanel(QuestCardLeft, QuestCardTop, QuestCardWidth, PrologueCardBottom - QuestCardTop);
-    Text(36, 115, L"\ud018\uc2a4\ud2b8 \u00b7 \uccab \uc804\ud22c \uc900\ube44", g_Ink, 17);
+    DrawQuestHeading(32, 114, L"\ud018\uc2a4\ud2b8 \u00b7 \uccab \uc804\ud22c \uc900\ube44");
     Text(309, 117, std::to_wstring(done) + L" / " + std::to_wstring(Story::PrologueGoals().size()), g_Accent, 15);
     Text(36, 144, L"\uc900\ube44\ub97c \uac74\ub108\ub6f0\uace0 \uc804\ud22c\uc7a5\uc5d0 \uc785\uc7a5\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.", g_Muted, 13);
     const int tracked = site ? Story::PrologueSiteChoice(g_World, *site) : 0;
@@ -2314,11 +2446,11 @@ void DrawPrologueGuide(const Site* site)
         if (completed || active)
         {
             Box(36, row - 2, QuestCardWidth - 24, 22,
-                completed ? Color(.65f, .71f, .57f, .65f) : Color(.82f, .70f, .53f, .70f));
+                completed ? Color(.14f, .28f, .26f) : Color(.14f, .29f, .35f));
         }
         Text(43, row, goal.title, active ? g_Accent : g_Ink, 14);
         Text(296, row, completed ? L"\uc644\ub8cc" : active ? L"\uc548\ub0b4 \uc911" : L"\ubbf8\uc644\ub8cc",
-             completed ? Color(.18f, .33f, .15f) : g_Muted, 13);
+             completed ? PixelUi::Positive() : g_Muted, 13);
         Wrap(43, row + 21, QuestCardWidth - 38, goal.instruction, g_Muted, 13);
         row += 43;
     }
@@ -2343,40 +2475,25 @@ void DrawNpcDialogue(const Npc& npc, bool showGain, float gainProgress)
     const float width = std::min(960.f, UiWidth() - 96);
     constexpr float height = 152;
     const float x = (UiWidth() - width) * .5f, y = UiHeight() - height - 94;
-    const Color edge(.065f, .049f, .039f), paper(.17f, .132f, .105f), bronze(.40f, .29f, .18f);
-    const Color lettering(.94f, .87f, .74f), title(.95f, .78f, .53f);
-    const auto steppedBox = [](float left, float top, float w, float h, Color color)
-    {
-        Box(left + 9, top, w - 18, 3, color);
-        Box(left + 4, top + 3, w - 8, 5, color);
-        Box(left, top + 8, w, h - 16, color);
-        Box(left + 4, top + h - 8, w - 8, 5, color);
-        Box(left + 9, top + h - 3, w - 18, 3, color);
-    };
-
-    Box(0, 0, UiWidth(), UiHeight(), Color(.08f, .06f, .05f, .32f));
+    Box(0, 0, UiWidth(), UiHeight(), Color(.026f, .056f, .084f, .36f));
     const float portraitX = x + 128;
     g_Scene->DrawNpcPortrait(npc, portraitX * g_UiScale, (y + 52) * g_UiScale, 3.45f * g_UiScale, glfwGetTime());
 
-    steppedBox(x + 3, y + 5, width, height, Color(.055f, .04f, .032f, .66f));
-    steppedBox(x, y, width, height, edge);
-    steppedBox(x + 3, y + 3, width - 6, height - 6, bronze);
-    steppedBox(x + 4, y + 4, width - 8, height - 15, paper);
-    Wrap(x + 30, y + 38, width - 60, g_NpcDialogue, lettering, 20);
+    PaperPanel(x, y, width, height);
+    Wrap(x + 30, y + 40, width - 60, g_NpcDialogue, g_Ink, 20);
 
     const std::wstring name = npc.Name() + (Spouse(g_World) == &npc ? L"  \u00b7  \ubc30\uc6b0\uc790" : L"");
     const float tabWidth = std::max(126.f, name.size() * 19.f + 36);
     const float tabX = portraitX - tabWidth * .5f, tabY = y - 17;
-    steppedBox(tabX, tabY, tabWidth, 37, edge);
-    steppedBox(tabX + 3, tabY + 3, tabWidth - 6, 31, bronze);
-    steppedBox(tabX + 4, tabY + 4, tabWidth - 8, 24, paper);
-    Text(PixelUi::ButtonLabelX(tabX, tabWidth, name, 18), tabY + 7, name, title, 18);
+    PixelUi::Panel(*g_Renderer, g_UiScale, tabX, tabY, tabWidth, 37,
+                   PixelUi::Inset(), PixelUi::Edge(), 7);
+    Text(PixelUi::ButtonLabelX(tabX, tabWidth, name, 18), tabY + 7, name, g_Accent, 18);
     if (g_NpcTalkAwarded && showGain && npc.id == g_AffinityFeedback.npcId)
     {
         DrawAffinityGain(tabX + tabWidth + 16, tabY + 5, gainProgress);
     }
 
-    const Color arrow = Hover(x, y, width, height) ? title : Color(.73f, .55f, .35f);
+    const Color arrow = Hover(x, y, width, height) ? g_Accent : g_Muted;
     for (int step = 0; step < 5; ++step)
     {
         Box(x + width - 38 + 2 * step, y + height - 31 + 3 * step, 22 - 4 * step, 3, arrow);
@@ -2392,6 +2509,44 @@ std::wstring WorldClockLabel(double hour)
     wchar_t clock[32] = {};
     swprintf_s(clock, L"%ls  %02d:%02d", phase, minutes / 60, minutes % 60);
     return clock;
+}
+
+void DrawPlayerStatus()
+{
+    constexpr float x = 16, y = 14;
+    const auto& player = g_World.player;
+    PaperPanel(x, y, 374, 62);
+    PixelUi::Panel(*g_Renderer, g_UiScale, x + 11, y + 10, 40, 42, PixelUi::Inset(), PixelUi::Edge(), 6);
+    const auto palette = Art::Styles::Palette(player.profile.style);
+    const auto pigment = [](const Art::Styles::Rgb& rgb)
+    {
+        return Color(std::pow(rgb[0], 1 / 2.2f), std::pow(rgb[1], 1 / 2.2f), std::pow(rgb[2], 1 / 2.2f));
+    };
+    const Color skin = pigment(palette[0]), hair = pigment(palette[1]), cloth = pigment(palette[2]);
+    Box(x + 21, y + 43, 20, 5, cloth);
+    Box(x + 20, y + 21, 22, 18, hair);
+    Box(x + 22, y + 18, 18, 5, hair);
+    Box(x + 23, y + 27, 16, 14, skin);
+    Box(x + 26, y + 40, 10, 3, skin);
+    Box(x + 21, y + 25, 18, 3, hair);
+    Box(x + 26, y + 32, 2, 3, PixelUi::Inset());
+    Box(x + 34, y + 32, 2, 3, PixelUi::Inset());
+    Box(x + 29, y + 38, 4, 1, Color(.49f, .27f, .21f));
+
+    Text(x + 59, y + 11, L"\uc0dd\uba85", g_Ink, 13);
+    Text(x + 59, y + 34, L"\uae30\ub825", g_Ink, 13);
+    Bar(x + 99, y + 20, 108, player.health, PixelUi::Health());
+    Bar(x + 99, y + 43, 108, player.stamina, PixelUi::Stamina());
+    Text(x + 214, y + 12, std::to_wstring((int)player.health) + L" / 100", g_Ink, 12);
+    Text(x + 214, y + 35, std::to_wstring((int)player.stamina) + L" / 100", g_Ink, 12);
+    Line(x + 273, y + 12, x + 273, y + 50, 1, PixelUi::Edge());
+    for (int layer = 2; layer >= 0; --layer)
+    {
+        g_Renderer->Ellipse((x + 289) * g_UiScale, (y + 26 + layer * 4) * g_UiScale,
+                            8 * g_UiScale, 3.6f * g_UiScale, PixelUi::Gold(), Color(.61f, .49f, .29f));
+    }
+    Text(x + 305, y + 11, L"\uc740\ud654", PixelUi::Gold(), 13);
+    Text(x + 305, y + 33, std::to_wstring(g_World.society.gold), PixelUi::Gold(), 14);
 }
 
 Color WorldDaylight(double hour)
@@ -2464,10 +2619,11 @@ void RenderUI()
             g_Scene->DrawQuestArrow(questTarget, g_UiScale);
         }
         const float marketY = questBottom + 23.f;
-        const float marketBottom = std::min(marketY + 122, h - (g_ToastTime > 0 && !g_ToastAtTop ? 228 : 156));
+        const float marketHeight = 52 + 22.f * std::min<size_t>(3, g_World.society.events.size());
+        const float marketBottom = std::min(marketY + marketHeight, h - (g_ToastTime > 0 && !g_ToastAtTop ? 228 : 156));
         if (marketBottom >= marketY + 44)
         {
-            PaperPanel(14, marketY - 8, 360, marketBottom - marketY + 8);
+            PaperPanel(QuestCardLeft, marketY - 8, QuestCardWidth, marketBottom - marketY + 8);
             int village = Society::NearestVillage(p.p);
             const auto& market = g_World.society.villages[village];
             Text(
@@ -2503,19 +2659,7 @@ void RenderUI()
             }
         }
     }
-    PaperPanel(0, 0, w, 88);
-    Text(24, 14, p.profile.name, g_Ink, 16);
-    Text(24, 46, L"\uc0dd\uba85", g_Muted, 13);
-    Bar(66, 55, 162, p.health, Color(.63f, .31f, .28f));
-    Text(237, 45, std::to_wstring((int)p.health), g_Ink, 14);
-    Text(24, 66, L"\uae30\ub825", g_Muted, 12);
-    Bar(66, 74, 162, p.stamina, Color(.36f, .57f, .49f));
-    Text(300, 46, L"\uc740\ud654 " + std::to_wstring(g_World.society.gold), g_Accent, 16);
-    if (w > 1240)
-    {
-        Text(w * .5f - 70, 18, L"AGE OF ECHOES", g_Ink, 17);
-        Text(w * .5f - 44, 49, L"\uacc4\uc2b9\uc758 \ubc95\uce59", g_Muted, 14);
-    }
+    DrawPlayerStatus();
     size_t alive = (size_t)std::count_if(
         g_World.npcs.begin(),
         g_World.npcs.end(),
@@ -2524,18 +2668,19 @@ void RenderUI()
             return n.life.alive;
         }
     );
-    Text(w - 215, 19, L"\uc0b4\uc544\uc788\ub294 \uc8fc\ubbfc  " + std::to_wstring(alive), g_Ink, 18);
-    Text(w - 215, 49, L"\ub098\uc758 \uc8fd\uc74c  " + std::to_wstring(g_World.deaths), g_Muted, 14);
-    Text(w - 370, 17, WorldClockLabel(Game::WorldHour(g_World.time)), g_Accent, 17);
+    PaperPanel(w - 224, 14, 208, 54);
+    Text(w - 212, 19, WorldClockLabel(Game::WorldHour(g_World.time)), g_Ink, 16);
+    Text(w - 212, 43, L"\uc8fc\ubbfc " + std::to_wstring(alive) + L"  \u00b7  \uc0ac\ub9dd " +
+         std::to_wstring(g_World.deaths), g_Muted, 12);
     if (showGameHud)
     {
         Map(hasQuestTarget ? &questTarget : nullptr);
-        AddButton(w - 224, 345, 208, 38, L"\uc804\ud22c\uc7a5 \uc785\uc7a5  F1", StoryBattle);
+        AddButton(w - 224, 295, 208, 38, L"\uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
     }
-    PaperPanel(0, h - 76, w, 76);
+    PaperPanel(16, h - 57, 252, 39);
     Text(
         24,
-        h - 30,
+        h - 47,
         std::wstring(L"\uace0\uc720\ub2a5\ub825 \u00b7 ") + AbilityName(p.ability) + L" / \uc9d5\uc870 \uc77d\uae30",
         g_Muted,
         14
@@ -2545,18 +2690,21 @@ void RenderUI()
     IconButton(w - 64, h - 58, SaveNow, L"\uc800\uc7a5");
     if (showGameHud)
     {
-        AddButton(300, 14, 112, 28, L"\uafb8\ubbf8\uae30", AvatarOpen);
-        AddButton(424, 14, 116, 28, L"\ud638\uac10\ub3c4  H", AffinityOpen);
+        AddButton(405, 14, 104, 30, L"\uafb8\ubbf8\uae30", AvatarOpen);
+        AddButton(519, 14, 112, 30, L"\ud638\uac10\ub3c4  H", AffinityOpen);
+        PaperPanel(405, 50, 226, 26);
+        Text(417, 54, p.profile.name, g_Muted, 13);
     }
-    AddButton(w - 446, h - 58, 124, 40, L"\uc9d5\uc870 \uc77d\uae30", CastInnate, p.stamina >= 25);
+    AddButton(w - 292, h - 94, 124, 29, L"\uc9d5\uc870 \uc77d\uae30  Q", CastInnate, p.stamina >= 25);
+    const int proficiency = g_Secondary < AbilityCount ? p.training[g_Secondary] : 0;
     AddButton(
-        w - 312,
-        h - 58,
+        w - 158,
+        h - 94,
         134,
-        40,
-        g_Secondary == Matter ? L"\uc791\uc740 \ubd88\uc528" : L"\uace0\uc694\ud55c \ud638\ud761",
+        29,
+        std::wstring(LearnedActionName(g_Secondary)) + L"  R",
         CastAdjacent,
-        p.training[g_Secondary] > 0 && p.stamina >= 25
+        proficiency > 0 && p.stamina >= LearnedAbilityCost(proficiency)
     );
     const bool byHome = NearbyHomeAction() == EnterHome;
     if ((g_TargetKind >= 0 || byHome) && showGameHud)
@@ -2568,10 +2716,10 @@ void RenderUI()
         {
             name = name.substr(0, 21) + L"...";
         }
-        PaperPanel(cx, h - 208, cw, 60);
-        Text(cx + 16, h - 191, name, g_Ink, 15);
+        PaperPanel(cx, h - 156, cw, 58);
+        Text(cx + 16, h - 137, name, g_Ink, 15);
         const float actionWidth = byHome ? 136.f : 100.f;
-        AddButton(cx + cw - actionWidth - 10, h - 198, actionWidth, 40,
+        AddButton(cx + cw - actionWidth - 10, h - 147, actionWidth, 40,
             byHome ? L"\uc9d1\uc5d0 \ub4e4\uc5b4\uac00\uae30" : resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30",
             byHome ? EnterHome : Open);
     }
@@ -2617,7 +2765,6 @@ void RenderUI()
         float dw = 640, dh = std::max(372.f, 184.f + choices.size() * 48.f);
         float x = (w - dw) * .5f, y = (h - dh) * .5f;
         PaperPanel(x, y, dw, dh);
-        Line(x, y, x + dw, y, 2, g_Accent);
         Text(x + 26, y + 22, g_DeathConfirm ? L"\uacc4\uc2b9\uc758 \ubc95\uce59" : TargetName(), g_Ink, 22);
         Wrap(x + 26, y + 67, dw - 52, Description(), g_Muted, 16);
         if (g_TargetKind == 2 && !g_DeathConfirm)
@@ -2664,7 +2811,7 @@ void RenderUI()
     }
     if (showGameHud)
     {
-        DrawInventoryHotbar(76.f);
+        DrawInventoryHotbar(16.f);
     }
     g_Renderer->Flush();
 }
@@ -2674,15 +2821,13 @@ void DrawHomeUi()
     g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
     g_Buttons.clear();
     const float w = UiWidth(), h = UiHeight();
-    PaperPanel(0, 0, w, 76);
-    PaperPanel(0, h - 76, w, 76);
+    DrawPlayerStatus();
+    PaperPanel(w - 224, 14, 208, 58);
     const auto& p = g_World.player;
-    Text(24, 13, L"\uc9d1", g_Ink, 22);
-    Text(24, 48, L"\uc0dd\uba85 " + std::to_wstring((int)p.health), g_Muted, 14);
-    Bar(106, 58, 144, p.health, Color(.63f, .31f, .28f));
-    Text(w - 194, 19, WorldClockLabel(WorldHour(g_World.time)), g_Accent, 17);
-    Text(w - 194, 46, L"\uc9c0\ub3c4  M", g_Muted, 14);
-    DrawInventoryHotbar(76.f);
+    Text(w - 212, 20, L"\uc9d1  \u00b7  " + WorldClockLabel(WorldHour(g_World.time)), g_Ink, 16);
+    Text(w - 212, 46, L"\uc9c0\ub3c4", g_Muted, 14);
+    PixelUi::Keycap(*g_Renderer, g_UiScale, w - 54, 40, 28, 22, L"M");
+    DrawInventoryHotbar(16.f);
     if (g_ToastTime > 0 && !g_Panel && g_SleepTimer <= 0)
     {
         PaperPanel(w * .5f - 205, h - 256, 410, 45);
@@ -3557,9 +3702,11 @@ int main(int argc, char** argv)
     {
         g_World.Record(Awakened);
     }
-    if (!g_World.player.training[Matter] && g_World.player.training[Mind])
+    const auto& training = g_World.player.training;
+    const auto strongest = std::max_element(training.begin(), training.end());
+    if (*strongest > 0)
     {
-        g_Secondary = Mind;
+        g_Secondary = (Ability)(strongest - training.begin());
     }
     if (g_SaveBlocked)
     {
