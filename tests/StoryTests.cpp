@@ -530,6 +530,24 @@ void CheckBossChain()
     assert(world.society.gold == previousSilver + Story::BossClearSilverReward);
 }
 
+void CheckShootingMotion()
+{
+    LevelOne::Session arena;
+    CharacterMotion motion;
+    assert(std::string(motion.Clip()) == "Idle");
+    LevelOne::Shoot(arena, {}, {10, 0}, true, 10, 100, 100);
+    assert(arena.playerShotAnimation == 0);
+    LevelOne::Shoot(arena, {}, {0, 10}, false, 10, 100, 100);
+    assert(arena.playerShotAnimation == LevelOne::ShotAnimationDuration);
+    assert(arena.playerShotAim.x == 0 && arena.playerShotAim.y == 1);
+    assert(std::string(motion.Clip(arena.playerShotAnimation > 0)) == "Attack");
+    motion.Update(1, 0, 2, 0);
+    assert(std::string(motion.Clip(true)) == "Walk");
+    motion.Update(1, 0, 3, 0, true);
+    assert(std::string(motion.Clip(true)) == "Run");
+    assert(motion.ClipPhase() > 0);
+}
+
 void CheckSprintRecovery()
 {
     Game::World world;
@@ -576,13 +594,23 @@ void CheckPilgrimTraining()
     auto unrelated = related;
     unrelated.key = {5, 5};
     unrelated.ability = Body;
+    auto nextPilgrim = unrelated;
+    nextPilgrim.key = {6, 5};
     assert(TrainWithPilgrim(world, related) == 0);
     world.states[related.key].stage = 1;
-    world.states[related.key].trained = true; // An already-trained pilgrim in an old save can teach again.
     world.states[unrelated.key].stage = 1;
+    world.states[nextPilgrim.key].stage = 1;
     assert(TrainWithPilgrim(world, related) == 5);
+    assert(PilgrimDeparted(world, related) && !Story::SiteAvailable(world, related));
+    assert(TrainWithPilgrim(world, related) == 0);
+    world.story.stage = Story::Church;
+    assert(Story::SiteAvailable(world, related) && Story::CanInvestigate(world, related));
+    Story::Investigate(world, related);
+    assert(!Story::SiteAvailable(world, related));
+
     assert(TrainWithPilgrim(world, unrelated) == 1);
-    assert(TrainWithPilgrim(world, unrelated) == 1);
+    assert(TrainWithPilgrim(world, unrelated) == 0);
+    assert(TrainWithPilgrim(world, nextPilgrim) == 1);
     assert(world.player.training[Matter] == 5 && world.player.training[Body] == 2);
     assert(world.player.bread == 0 && world.player.stamina == 25.f);
     assert(TrainWithPilgrim(world, related) == 0);
@@ -590,8 +618,10 @@ void CheckPilgrimTraining()
     world.player.training[Body] = MaxProficiency - 1;
     world.player.bread = 2;
     world.player.stamina = 100.f;
-    assert(TrainWithPilgrim(world, unrelated) == 1);
-    assert(TrainWithPilgrim(world, unrelated) == 0);
+    nextPilgrim.key = {7, 5};
+    world.states[nextPilgrim.key].stage = 1;
+    assert(TrainWithPilgrim(world, nextPilgrim) == 1);
+    assert(TrainWithPilgrim(world, nextPilgrim) == 0);
     assert(world.player.bread == 1 && world.player.stamina == 75.f);
     assert(LearnedStrikeBonus(world.player.training[Body]) > LearnedStrikeBonus(1));
     assert(LearnedHealing(Life, 100) > LearnedHealing(Life, 1));
@@ -674,6 +704,7 @@ int main()
     CheckBossRanks();
     CheckBossGroundImpact();
     CheckBossChain();
+    CheckShootingMotion();
     CheckSprintRecovery();
     CheckPilgrimTraining();
     CheckBreadHealing();

@@ -345,7 +345,9 @@ void RefreshTargets()
     g_TargetIndex = -1;
     for (size_t i = 0; i < g_Sites.size(); ++i)
     {
-        double d = Distance(g_World.player.p, g_Sites[i].p);
+        const auto& site = g_Sites[i];
+        if (!Story::SiteAvailable(g_World, site)) continue;
+        double d = Distance(g_World.player.p, site.p);
         if (d < best)
         {
             best = d;
@@ -449,6 +451,7 @@ std::wstring SiteName(const Site& s)
             return st.stage ? L"\ubd88\ube5b\uc774 \ub3cc\uc544\uc628 \uc57c\uc601\uc9c0"
                             : L"\uaebc\uc9c4 \uc57c\uc601\uc9c0";
         case Wounded:
+            if (st.trained) return L"\uc21c\ub840\uc790\uac00 \ub0a8\uae34 \uc99d\uc5b8";
             return st.stage == 1   ? L"\uc0b4\uc544\ub0a8\uc740 \uc21c\ub840\uc790"
                    : st.stage == 2 ? L"\uc785\uc744 \ub2eb\uc740 \ud589\uc778"
                                    : L"\ubd80\uc0c1\ub2f9\ud55c \ud589\uc778";
@@ -598,6 +601,7 @@ std::vector<Choice> Choices()
             }
             break;
         case Wounded:
+            if (st.trained) break;
             if (st.stage == 0)
             {
                 c.push_back(
@@ -689,6 +693,10 @@ std::wstring Description()
                        ? L"\ub2e4\uc2dc \ud53c\uc6b4 \ubd88\uc774 \uc5ec\ud589\uc790\ub4e4\uc744 \uae30\ub2e4\ub9b0\ub2e4. \uc5ec\uae30\uc11c \uc26c\uba74 \uc0c1\ucc98\uc640 \uae30\ub825\uc774 \ud68c\ubcf5\ub418\uace0, \ub2e4\uc74c \uc0b6\uc774 \uc2dc\uc791\ub420 \uc7a5\uc18c\ub85c \ub0a8\ub294\ub2e4."
                        : L"\uc816\uc740 \uc7ac \uc544\ub798 \uc791\uc740 \ubd88\uc528\uac00 \ub0a8\uc544 \uc788\ub2e4. \uc218\ub808\uc5d0\uc11c \ubaa9\uc7ac\ub97c \uac00\uc838\uc624\uba74 \uc774\uacf3\uc5d0 \ub2e4\uc2dc \ubd88\uc744 \ud53c\uc6b8 \uc218 \uc788\ub2e4.";
         case Wounded:
+            if (st.trained)
+            {
+                return L"\ub5a0\ub09c \uc21c\ub840\uc790\uac00 \uad50\ub2e8\uc5d0 \uad00\ud55c \uc99d\uc5b8\uc744 \uc885\uc774\uc5d0 \ub0a8\uacbc\ub2e4.";
+            }
             return st.stage == 0
                        ? L"\ud589\uc778\uc774 \uc0c1\ucc98\ub97c \ub204\ub978 \ucc44 \ub5a8\uace0 \uc788\ub2e4. \uc57d\ucd08\uac00 \uc5c6\ub2e4\uba74 \uc548\uc804\ud55c \uacf3\uae4c\uc9c0 \ubd80\ucd95\ud574 \uad6c\uc870\ud560 \uc218 \uc788\ub2e4. \ubb34\ub9ac\ud55c \uad6c\uc870\ub294 \ub0b4 \ubab8\uc5d0 \uc0c1\ucc98\ub97c \ub0a8\uae34\ub2e4."
                    : st.stage == 1
@@ -1337,7 +1345,8 @@ void Act(int action)
                 if (!gain) return;
                 g_Secondary = lesson;
                 Notify(std::wstring(AbilityName(lesson)) + L" \uc219\ub828\ub3c4 +" + std::to_wstring(gain) +
-                       L"  (" + std::to_wstring(p.training[lesson]) + L"/" + std::to_wstring(MaxProficiency) + L")");
+                       L"  (" + std::to_wstring(p.training[lesson]) + L"/" + std::to_wstring(MaxProficiency) +
+                       L"). \uc218\ub828\uc744 \ub9c8\uce5c \uc21c\ub840\uc790\uac00 \ub5a0\ub0ac\uc2b5\ub2c8\ub2e4.");
                 break;
             }
         }
@@ -1866,7 +1875,8 @@ void Map(const Vec* questTarget)
     }
     for (const auto& s : g_Sites)
     {
-        mark(s.p, s.kind == Wounded ? PixelUi::Positive() : PixelUi::Gold(), 2.5f);
+        if (!Story::SiteAvailable(g_World, s)) continue;
+        mark(s.p, s.kind == Wounded && !PilgrimDeparted(g_World, s) ? PixelUi::Positive() : PixelUi::Gold(), 2.5f);
     }
     for (const auto& n : g_World.npcs)
     {
@@ -2362,7 +2372,7 @@ const wchar_t* QuestDirections(const World& world)
         case Story::Successors:
             return L"\uacc4\uc2b9\uc790 \uc138 \uba85\uc744 \ucc3e\uc544\uac00 \ub300\ud654\ud558\uc138\uc694.";
         case Story::Church:
-            return L"\uc57c\uc601\uc9c0, \ud589\uc778, \ud3d0\ud5c8\ub97c \ucc3e\uc544\uac00 \ub2e8\uc11c\ub97c \uc870\uc0ac\ud558\uc138\uc694.";
+            return L"\uc57c\uc601\uc9c0\uc640 \ud589\uc778\uc758 \uc99d\uc5b8, \ud3d0\ud5c8\ub97c \uc870\uc0ac\ud558\uc138\uc694.";
         case Story::Abelon:
             return L"\ubd89\uc740 \uc608\ubc30\ub2f9\uc5d0 \ub4e4\uc5b4\uac00 \uc544\ubca8\ub860\uc744 \uc4f0\ub7ec\ub728\ub9ac\uc138\uc694.";
         case Story::Child:

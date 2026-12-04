@@ -83,6 +83,12 @@ struct CharacterMotion
         return moving ? static_cast<unsigned>(ClipPhase() * 8) % 8 : IdlePose;
     }
 
+    const char* Clip(bool shooting = false) const
+    {
+        if (moving) return sprinting ? "Run" : "Walk";
+        return shooting ? "Attack" : "Idle";
+    }
+
     void Stop()
     {
         sprinting = false;

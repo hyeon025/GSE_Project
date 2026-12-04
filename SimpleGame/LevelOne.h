@@ -21,6 +21,7 @@ namespace LevelOne
     constexpr int KillGoal = 24;
     constexpr int SoulGoal = 12;
     constexpr float HitFlashDuration = .30f;
+    constexpr float ShotAnimationDuration = .4f;
     constexpr float RaidBossWarningAt = 20;
     constexpr float RaidTimeLimit = 75;
     constexpr float BossWarningDuration = 3;
@@ -375,6 +376,8 @@ namespace LevelOne
         // Derived navigation and short visual feedback do not belong in the save file.
         PlayerSprint sprint;
         bool playerSprinting = false;
+        float playerShotAnimation = 0;
+        Point playerShotAim;
         std::array<unsigned char, CellCount> blocked = {};
         std::array<int, CellCount> flow = {};
         float flowTimer = 0;
@@ -841,6 +844,8 @@ namespace LevelOne
         s.projectiles.push_back({from, direction, range, damage, speed, hostile});
         if (!hostile)
         {
+            s.playerShotAnimation = ShotAnimationDuration;
+            s.playerShotAim = direction;
             GameAudio::Emit(GameAudio::Cue::Attack, from.x, from.y, GameAudio::Space::Encounter);
         }
     }
@@ -996,6 +1001,7 @@ namespace LevelOne
     inline void Update(Session& s, float dt, Point input, bool sprint)
     {
         s.playerSprinting = false;
+        s.playerShotAnimation = std::max(0.f, s.playerShotAnimation - dt);
         s.bossGroundImpact.remaining = std::max(0.f, s.bossGroundImpact.remaining - dt);
         s.noticeTimer = std::max(0.0f, s.noticeTimer - dt);
         s.levelFlash = std::max(0.0f, s.levelFlash - dt);

@@ -3,7 +3,6 @@
 
 namespace WorldCombat
 {
-    constexpr float AnimationDuration = .4f;
     inline float Range(const Game::World& w) { return LevelOne::Range(w.levelOne); }
     inline bool Fire(Game::World& w,bool manual=false,float bonusDamage=0)
     {
@@ -24,7 +23,7 @@ namespace WorldCombat
         shot.remaining=Range(w);shot.damage=LevelOne::Damage(w.levelOne)+bonusDamage;shot.speed=430;shot.hostile=false;
         w.worldShots.push_back(shot);w.worldShotTimer=LevelOne::Cooldown(w.levelOne);
         GameAudio::Emit(GameAudio::Cue::Attack, w.player.p.x, w.player.p.y);
-        w.worldAttackAnimation=AnimationDuration;w.worldAttackAim=delta;
+        w.worldAttackAnimation=LevelOne::ShotAnimationDuration;w.worldAttackAim=delta;
         return true;
     }
     inline void Update(Game::World& w,float dt,bool automatic=true)

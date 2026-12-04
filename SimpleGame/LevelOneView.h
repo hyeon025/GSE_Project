@@ -580,7 +580,7 @@ public:
             0,
             [this](int)
             {
-                scene.Person({}, Game::Fate, true, 6, 0, true);
+                scene.Person({}, Game::Fate, true, 6, 0, true, false, nullptr, 0, &level);
             }
         );
         // Blink only the player's body; child range and level-up effects remain visible.

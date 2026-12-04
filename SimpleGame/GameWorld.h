@@ -868,13 +868,18 @@ namespace Game
         return AbilityCount;
     }
 
+    inline bool PilgrimDeparted(const World& world, const Site& site)
+    {
+        return site.kind == Wounded && State(world, site.key).trained;
+    }
+
     inline int TrainWithPilgrim(World& world, const Site& site)
     {
         const auto state = State(world, site.key);
         auto& player = world.player;
         const auto ability = PilgrimLesson(player, site.ability);
         const int gain = TrainingGain(player, ability);
-        if (site.kind != Wounded || state.stage != 1 || gain <= 0 ||
+        if (site.kind != Wounded || state.stage != 1 || state.trained || gain <= 0 ||
             player.bread < 1 || player.stamina < PilgrimTrainingCost)
         {
             return 0;
@@ -882,6 +887,7 @@ namespace Game
         --player.bread;
         player.stamina -= PilgrimTrainingCost;
         player.training[ability] += gain;
+        world.states[site.key].trained = true;
         world.Record(Learned);
         return gain;
     }

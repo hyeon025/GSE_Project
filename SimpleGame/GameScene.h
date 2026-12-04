@@ -1,5 +1,6 @@
 #pragma once
 #include "GameWorld.h"
+#include "GameStory.h"
 #include "SceneGraph.h"
 #include "WorldActors.h"
 #include "CharacterMesh.h"
@@ -999,7 +1000,8 @@ public:
         bool crossbow = false,
         bool child = false,
         const CharacterMotion* motion = nullptr,
-        float hitFlash = 0
+        float hitFlash = 0,
+        const LevelOne::Session* encounter = nullptr
     )
     {
         Game::Vec screen = Project(p);
@@ -1036,21 +1038,27 @@ public:
         imported.y = y;
         imported.scale = scale;
         imported.yaw = Art::FacingYaw(appearance.facing);
-        bool moving = player ? playerMotion.moving : (motion && motion->moving);
-        bool sprinting = player ? playerMotion.sprinting : (motion && motion->sprinting);
-        imported.clip = moving ? (sprinting ? "Run" : "Walk") : "Idle";
+        const auto* locomotion = player ? &playerMotion : motion;
+        const bool moving = locomotion && locomotion->moving;
+        const bool collapsed = player && playerCollapsed && !cameraOverride;
+        const float shotTime = encounter ? encounter->playerShotAnimation :
+            cameraOverride ? 0.f : world.worldAttackAnimation;
+        const bool shooting = player && shotTime > 0 && !collapsed;
+        imported.clip = locomotion ? locomotion->Clip(shooting) : "Idle";
         imported.normalizedTime = moving;
-        imported.seconds = moving ? (player ? playerMotion.ClipPhase() : motion->ClipPhase()) : world.time;
-        if (player && playerCollapsed && !cameraOverride)
+        imported.seconds = moving ? locomotion->ClipPhase() : world.time;
+        if (collapsed)
         {
             imported.lyingDown = true;
             imported.seconds = 0;
         }
-        else if(player && !cameraOverride && world.worldAttackAnimation>0)
+        else if (shooting && !moving)
         {
-            imported.clip="Attack";imported.loop=false;imported.normalizedTime=true;
-            imported.seconds=1-world.worldAttackAnimation/WorldCombat::AnimationDuration;
-            imported.yaw=Wildlife::Yaw(world.worldAttackAim);
+            const auto aim = encounter ? Game::Vec(encounter->playerShotAim.x, encounter->playerShotAim.y) : world.worldAttackAim;
+            imported.loop = false;
+            imported.normalizedTime = true;
+            imported.seconds = 1 - shotTime / LevelOne::ShotAnimationDuration;
+            imported.yaw = Wildlife::Yaw(aim);
         }
         // Cache geometry by pose, but retain asynchronous fallback poses per actor.
         imported.animationStream = player ? 1 : 2 + (std::uint64_t)(unsigned)id;
@@ -1157,6 +1165,14 @@ public:
         auto p = Project(site.p);
         float x = (float)p.x, y = (float)p.y;
         auto state = Game::State(world, site.key);
+        if (Game::PilgrimDeparted(world, site))
+        {
+            const Color parchment(.73f, .62f, .43f);
+            Oval(x, y, 0, 0, 13, 6, Color(.15f, .11f, .08f, .48f), Color(.15f, .11f, .08f, 0));
+            Prism(9, 5, 2, Shade(parchment, .65f), Shade(parchment, .78f), parchment);
+            Stroke(x, y, -3, -3, 3, -3, 2, Color(.38f, .19f, .18f));
+            return;
+        }
         Shadow(x, y, 36, 11);
         switch (site.kind)
         {
@@ -1549,6 +1565,7 @@ public:
         for (size_t i = 0; i < sites.size(); ++i)
         {
             const auto& site = sites[i];
+            if (!Story::SiteAvailable(world, site)) continue;
             auto& actor = Place(
                 graph,
                 {SiteNode, site.key.first, site.key.second},

@@ -382,6 +382,11 @@ namespace Story
         return w.story.stage == Ruins && site.kind == Game::Relic && !(w.story.relics & (1 << site.ability));
     }
 
+    inline bool SiteAvailable(const Game::World& w, const Game::Site& site)
+    {
+        return !Game::PilgrimDeparted(w, site) || CanInvestigate(w, site);
+    }
+
     inline const Game::Npc* LivingChild(const Game::World& w)
     {
         const int id = w.story.childId;
