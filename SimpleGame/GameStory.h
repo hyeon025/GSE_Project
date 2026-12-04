@@ -16,15 +16,15 @@ namespace Story
         static const std::array<PrologueGoal, 3> goals = {
             {{PrologueAid,
              L"\ubd80\uc0c1\ub2f9\ud55c \ud589\uc778 \ub3d5\uae30",
-              L"\uc57d\ucd08 1\ub85c \uce58\ub8cc\ud558\uac70\ub098 \uccb4\ub825 18\uc744 \uc368\uc11c \uad6c\ud638\ud569\ub2c8\ub2e4."
+              L"\ubd80\uc0c1\ub2f9\ud55c \ud589\uc778\uc5d0\uac8c \uac00\uc11c \ub3c4\uc640\uc8fc\uc138\uc694."
              },
              {PrologueSupplies,
               L"\ubcf4\uae09 \ud655\ubcf4",
-              L"\uc218\ub808\uc5d0\uc11c \ubaa9\uc7ac 2\uc640 \ube75 1\uc744 \ucc59\uae30\uac70\ub098 \ud589\uc778\uc758 \uc2dd\ub7c9\uc744 \ube7c\uc557\uc2b5\ub2c8\ub2e4."
+              L"\ubcf4\uae09 \uc218\ub808\ub85c \uac00\uc11c \ubb3c\uc790\ub97c \ucc59\uae30\uc138\uc694."
              },
              {PrologueCamp,
              L"\uc57c\uc601\uc9c0 \uc774\uc6a9",
-              L"\ubaa9\uc7ac 2\ub85c \ubcf5\uad6c\ud558\uac70\ub098 \ubcf5\uad6c\ub41c \uacf3\uc5d0\uc11c \ube75 1\ub85c \uc27d\ub2c8\ub2e4."
+              L"\uc57c\uc601\uc9c0\ub85c \uac00\uc11c \ubd88\uc744 \ud53c\uc6b0\uc138\uc694."
              }}
         };
         return goals;

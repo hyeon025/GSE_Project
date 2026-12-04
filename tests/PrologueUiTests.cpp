@@ -58,12 +58,21 @@ int main()
     Reshape(960, 640);
     g_SaveBlocked = true;
     g_World.levelOne.active = false;
+    g_World.player.inventory = InventoryLayout(g_World.player);
 
     RefreshTargets();
     Site target{};
     assert(Story::FindPrologueSite(g_World, target));
     DrawPrologueUi();
     assert(PrologueButton(StoryBattle).enabled);
+    assert(std::count_if(g_Buttons.begin(), g_Buttons.end(), [](const Button& button)
+    {
+        return button.action == StoryBattle;
+    }) == 1);
+    assert(std::none_of(g_Buttons.begin(), g_Buttons.end(), [](const Button& button)
+    {
+        return button.action == UseBread || button.action == WorldMapOpen;
+    }));
     assert(std::none_of(
         g_Buttons.begin(),
         g_Buttons.end(),
@@ -73,6 +82,23 @@ int main()
         }
     )); // The arrow guides from afar without opening a distant site.
 
+    KeyDown('m', 0, 0);
+    assert(g_Panel == WorldMapPanel);
+    KeyUp('m', 0, 0);
+    KeyDown('m', 0, 0);
+    assert(!g_Panel);
+    KeyUp('m', 0, 0);
+    g_World.player.health = 80;
+    const int startingBread = g_World.player.bread;
+    KeyDown('2', 0, 0);
+    KeyDown('e', 0, 0);
+    assert(g_World.player.health == 80 && g_World.player.bread == startingBread);
+    KeyUp('e', 0, 0);
+    KeyDown('1', 0, 0);
+    KeyDown('e', 0, 0);
+    assert(g_World.player.health == 100 && g_World.player.bread == startingBread - 1 && g_ToastTime > 0);
+    KeyUp('e', 0, 0);
+
     const auto pilgrim = GetSite(-1, 0);
     g_World.player.p = {pilgrim.p.x + 10, pilgrim.p.y};
     g_World.npcs.emplace_back();
@@ -80,10 +106,9 @@ int main()
     g_World.npcs.back().p = g_World.player.p;
     RefreshTargets();
     assert(g_TargetKind == 2); // The normal interaction targets the nearer resident.
-    DrawPrologueUi();
-    ClickPrologueButton(StoryOpen);
-    DrawPrologueUi();
-    assert(PrologueButton(StoryBattle).enabled);
+    KeyDown('e', 0, 0);
+    assert(g_Dialog && g_TargetKind == 2 && g_World.player.bread == startingBread - 1);
+    KeyUp('e', 0, 0);
     Act(Close);
 
     DrawPrologueUi();
@@ -101,18 +126,13 @@ int main()
     assert(g_World.story.villageChoices == (Story::PrologueAid | Story::PrologueSupplies));
     DrawPrologueUi();
     assert(PrologueButton(StoryBattle).enabled);
-    ClickPrologueButton(StoryOpen);
+    g_World.story.stage = Story::Abelon;
     DrawPrologueUi();
-    const auto oldButton = PrologueButton(StoryBattle);
-    assert(oldButton.enabled);
-    Act(Close);
-    Mouse(
-        GLFW_MOUSE_BUTTON_LEFT,
-        GLFW_PRESS,
-        (int)(oldButton.x + oldButton.w * .5f),
-        (int)(oldButton.y + oldButton.h * .5f)
-    );
-    assert(!InCombat()); // The closed story panel must not leave a clickable entry button.
+    assert(std::count_if(g_Buttons.begin(), g_Buttons.end(), [](const Button& button)
+    {
+        return button.action == StoryBattle;
+    }) == 1);
+    g_World.story.stage = Story::Prologue;
     g_World.story.villageChoices = 0;
     DrawPrologueUi();
     ClickPrologueButton(StoryBattle);

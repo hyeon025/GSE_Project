@@ -90,7 +90,7 @@ namespace Wildlife
                 auto* resident=Society::Find(w,previousTarget);
                 if(resident && resident->life.alive &&
                    (resident->id!=w.story.childId || w.story.childComplete) &&
-                   Game::Distance(a.actor.p,resident->p)<300)
+                   Game::Distance(a.actor.p,resident->p)<300 && !Game::ResidentIndoors(w, *resident))
                 {
                     a.actor.life.target=resident->id;
                 }
@@ -107,6 +107,7 @@ namespace Wildlife
                         const double dx=npc.p.x-a.actor.p.x, dy=npc.p.y-a.actor.p.y;
                         const double distanceSquared=dx*dx+dy*dy;
                         if(distanceSquared>=nearestSquared)continue;
+                        if(Game::ResidentIndoors(w, npc))continue;
                         nearestSquared=distanceSquared;
                         a.actor.life.target=npc.id;
                     }

@@ -15,6 +15,7 @@
 #include "SocietyState.h"
 #include "CharacterMotion.h"
 #include "PlayerProfile.h"
+#include "PlayerSprint.h"
 #include "Affinity.h"
 
 namespace Game
@@ -129,6 +130,7 @@ namespace Game
         int originDeathId = 0, origin = 0, relationship = 0, power = 20;
         bool met = false, saved = false, changed = false, freeWill = false;
         bool followingPlayer = false;
+        bool returningHome = false;
 
         std::wstring Name() const
         {
@@ -158,6 +160,7 @@ namespace Game
         PlayerProfile profile;
         Vec p, checkpoint;
         float health = 100, stamina = 100;
+        PlayerSprint sprint;
         int bread = 3, herbs = 1, wood = 0, fragments = 0;
         int spouseId = 0;
         bool indoors = false;
@@ -203,6 +206,7 @@ namespace Game
 
     // Keep the calendar tied to the elapsed time already stored in world saves.
     constexpr double DayDurationSeconds = 300.0;
+    constexpr double HomeReturnHour = 21.0, HomeDeadlineHour = 22.0;
 
     inline double WorldHour(double elapsed)
     {
@@ -213,7 +217,7 @@ namespace Game
     inline bool HomeHours(double elapsed)
     {
         const double hour = WorldHour(elapsed);
-        return hour >= 21.0 || hour < 7.0;
+        return hour >= HomeReturnHour || hour < 7.0;
     }
 
     inline bool Bedtime(double elapsed)
@@ -382,7 +386,8 @@ namespace Game
     inline bool ResidentIndoors(const World& world, const Npc& npc)
     {
         return npc.life.alive && npc.life.activity == Society::Resting &&
-            HomeHours(world.time) && Distance(npc.p, NightHome(world, npc)) < 12;
+            (HomeHours(world.time) || (npc.returningHome && WorldHour(world.time) >= 12)) &&
+            Distance(npc.p, NightHome(world, npc)) < 12;
     }
 
     inline void WakeAtSeven(World& world)

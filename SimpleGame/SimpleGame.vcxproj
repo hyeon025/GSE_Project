@@ -179,6 +179,7 @@
     <ClInclude Include="CharacterMotion.h" />
     <ClInclude Include="CharacterStyle.h" />
     <ClInclude Include="PlayerProfile.h" />
+    <ClInclude Include="PlayerSprint.h" />
     <ClInclude Include="AudioEvents.h" />
     <ClInclude Include="AudioEngine.h" />
     <ClInclude Include="CharacterMesh.h" />

@@ -25,7 +25,8 @@ protected:
         float x = (float)movement.x, y = (float)movement.y;
         Game::Vec previous = p.p;
         float len = std::sqrt(x * x + y * y);
-        bool sprint = len > 0 && sprinting && p.stamina > 2;
+        const bool sprintReady = p.sprint.Ready(p.stamina);
+        const bool sprint = len > 0 && sprinting && sprintReady;
         if (len > 0)
         {
             float speed = sprint ? 138.f : (float)Society::WalkingSpeed;

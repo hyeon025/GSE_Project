@@ -47,7 +47,7 @@
           "fps": 30,
           "loop": true,
           "root_yaw_degrees": 0,
-          "nominal_speed_mps": 1.885,
+          "nominal_speed_mps": 4.6,
           "keyframe_interpolation": "LINEAR",
           "rotation_format": "QUATERNION"
         },

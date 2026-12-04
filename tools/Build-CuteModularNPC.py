@@ -366,11 +366,18 @@ def belt(style):
 
 def facial(style):
     p=Part();w='head'
-    # Curved beard surrounds the smile instead of covering the entire face.
-    pts=[(-.238,-.262,1.455),(-.204,-.275,1.358),(-.12,-.278,1.30),(0,-.279,1.285),(.12,-.278,1.30),(.204,-.275,1.358),(.238,-.262,1.455)]
-    p.tube(pts,[.014 if style==1 else .025]*len(pts),M['Hair'],w,6)
-    if style==2:
-        for s in [-1,1]:p.bar((s*.025,-.283,1.418),(s*.077,-.269,1.402),.027,.022,M['Hair'],w,.006)
+    # Compact chin details keep the separate mouth readable from the game camera.
+    if style==1:
+        for x,z in [(-.046,1.326),(-.015,1.318),(.018,1.325),(.050,1.331)]:
+            p.ellipsoid((x,-.244,z),(.009,.008,.008),M['Hair'],w,6,3)
+    else:
+        outline=[(-.039,1.345),(.038,1.345),(.047,1.330),(.033,1.307),
+                 (.004,1.295),(-.028,1.305),(-.046,1.329)]
+        vertices=[(x,y+max(0,1.318-z)*.18,z) for y in (-.254,-.235) for x,z in outline]
+        n=len(outline)
+        faces=[tuple(range(n)),tuple(reversed(range(n,2*n)))]
+        faces.extend((i,(i+1)%n,(i+1)%n+n,i+n) for i in range(n))
+        p.raw(vertices,faces,M['Hair'],w)
     return p
 
 def hat(style):

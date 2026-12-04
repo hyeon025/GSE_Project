@@ -27,6 +27,7 @@
     <ClInclude Include="ArtAsset.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="CharacterStyle.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="PlayerProfile.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="PlayerSprint.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="AudioEvents.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="AudioEngine.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="ArtPresentation.h"><Filter>헤더 파일</Filter></ClInclude>

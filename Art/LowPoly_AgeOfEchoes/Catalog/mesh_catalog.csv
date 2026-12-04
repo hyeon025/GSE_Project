@@ -21,8 +21,8 @@ SM_NPC_Legs_02_Patched,npc,Legs,2,기워 입은 바지,168,316,Exports/NPC_Parts
 SM_NPC_Legs_03_Armored,npc,Legs,3,갑옷 하의,280,532,Exports/NPC_Parts/SM_NPC_Legs_03_Armored.glb
 SM_NPC_Feet_01_Boots,npc,Feet,1,가죽 장화,256,480,Exports/NPC_Parts/SM_NPC_Feet_01_Boots.glb
 SM_NPC_Feet_02_Wrapped,npc,Feet,2,천을 감은 장화,352,656,Exports/NPC_Parts/SM_NPC_Feet_02_Wrapped.glb
-SM_NPC_FacialHair_01_Stubble,npc,FacialHair,1,짧은 수염,42,80,Exports/NPC_Parts/SM_NPC_FacialHair_01_Stubble.glb
-SM_NPC_FacialHair_02_Beard,npc,FacialHair,2,긴 수염,90,168,Exports/NPC_Parts/SM_NPC_FacialHair_02_Beard.glb
+SM_NPC_FacialHair_01_Stubble,npc,FacialHair,1,턱 밑 점수염,56,96,Exports/NPC_Parts/SM_NPC_FacialHair_01_Stubble.glb
+SM_NPC_FacialHair_02_Beard,npc,FacialHair,2,짧은 턱수염,14,24,Exports/NPC_Parts/SM_NPC_FacialHair_02_Beard.glb
 SM_NPC_Headgear_01_Hood,npc,Headgear,1,순례자 후드,224,428,Exports/NPC_Parts/SM_NPC_Headgear_01_Hood.glb
 SM_NPC_Headgear_02_Helmet,npc,Headgear,2,철제 투구,224,428,Exports/NPC_Parts/SM_NPC_Headgear_02_Helmet.glb
 SM_NPC_Headgear_03_Cap,npc,Headgear,3,상인 모자,88,168,Exports/NPC_Parts/SM_NPC_Headgear_03_Cap.glb

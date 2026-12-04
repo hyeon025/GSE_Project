@@ -661,19 +661,19 @@
       "kind": "npc",
       "slot": "FacialHair",
       "index": 1,
-      "label_ko": "짧은 수염",
-      "vertices": 42,
-      "triangles": 80,
+      "label_ko": "턱 밑 점수염",
+      "vertices": 56,
+      "triangles": 96,
       "bounds_m": [
         [
-          -0.24973,
-          -0.293,
-          1.27288
+          -0.05275,
+          -0.25093,
+          1.31
         ],
         [
-          0.24973,
-          -0.24811,
-          1.45984
+          0.05675,
+          -0.23707,
+          1.339
         ]
       ],
       "materials": [
@@ -687,19 +687,19 @@
       "kind": "npc",
       "slot": "FacialHair",
       "index": 2,
-      "label_ko": "긴 수염",
-      "vertices": 90,
-      "triangles": 168,
+      "label_ko": "짧은 턱수염",
+      "vertices": 14,
+      "triangles": 24,
       "bounds_m": [
         [
-          -0.25895,
-          -0.304,
-          1.26335
+          -0.046,
+          -0.254,
+          1.295
         ],
         [
-          0.25895,
-          -0.2372,
-          1.46364
+          0.047,
+          -0.23086,
+          1.345
         ]
       ],
       "materials": [

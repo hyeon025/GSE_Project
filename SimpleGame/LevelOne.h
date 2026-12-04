@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "AudioEvents.h"
+#include "PlayerSprint.h"
 
 namespace LevelOne
 {
@@ -372,6 +373,8 @@ namespace LevelOne
         std::vector<Drop> drops;
 
         // Derived navigation and short visual feedback do not belong in the save file.
+        PlayerSprint sprint;
+        bool playerSprinting = false;
         std::array<unsigned char, CellCount> blocked = {};
         std::array<int, CellCount> flow = {};
         float flowTimer = 0;
@@ -682,12 +685,13 @@ namespace LevelOne
     inline void MovePlayer(Session& s, float dt, Point input, bool sprint)
     {
         const double length = std::hypot(input.x, input.y);
+        const bool sprintReady = s.sprint.Ready(s.stamina);
+        s.playerSprinting = length > 0 && sprint && sprintReady;
         if (length > 0)
         {
-            const bool running = sprint && s.stamina > 2;
-            const float speed = MoveSpeed(s) * (running ? 1.45f : 1.f);
+            const float speed = MoveSpeed(s) * (s.playerSprinting ? 1.45f : 1.f);
             Move(s, s.p, Point(input.x / length * speed * dt, input.y / length * speed * dt), 10);
-            s.stamina = std::max(0.f, std::min(100.f, s.stamina + dt * (running ? -20 : 8)));
+            s.stamina = std::max(0.f, std::min(100.f, s.stamina + dt * (s.playerSprinting ? -20 : 8)));
         }
         else
         {
@@ -991,6 +995,7 @@ namespace LevelOne
 
     inline void Update(Session& s, float dt, Point input, bool sprint)
     {
+        s.playerSprinting = false;
         s.bossGroundImpact.remaining = std::max(0.f, s.bossGroundImpact.remaining - dt);
         s.noticeTimer = std::max(0.0f, s.noticeTimer - dt);
         s.levelFlash = std::max(0.0f, s.levelFlash - dt);

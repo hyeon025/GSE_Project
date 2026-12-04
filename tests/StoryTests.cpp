@@ -3,6 +3,7 @@
 #include <cassert>
 #include <sstream>
 #include "../SimpleGame/GameStory.h"
+#include "../SimpleGame/WorldActors.h"
 
 void CheckPrologueChoices()
 {
@@ -476,6 +477,43 @@ void CheckBossChain()
     assert(world.society.gold == previousSilver + Story::BossClearSilverReward);
 }
 
+void CheckSprintRecovery()
+{
+    Game::World world;
+    CharacterMotion motion;
+    WorldPlayerActor player(world, motion, {});
+    player.movement = {1, 0};
+    player.sprinting = true;
+
+    auto& stamina = world.player.stamina;
+    stamina = 3.f;
+    player.AdvanceMovement(.1f);
+    assert(motion.sprinting && stamina < 2.f);
+    for (int frame = 0; frame < 12; ++frame)
+    {
+        player.AdvanceMovement(.1f);
+        assert(motion.moving && !motion.sprinting);
+    }
+    assert(stamina > 2.f);
+    stamina = 20.f;
+    player.AdvanceMovement(.1f);
+    assert(motion.sprinting);
+
+    LevelOne::Session arena;
+    arena.stamina = 3.f;
+    LevelOne::MovePlayer(arena, .1f, {1, 0}, true);
+    assert(arena.playerSprinting && arena.stamina < 2.f);
+    for (int frame = 0; frame < 12; ++frame)
+    {
+        LevelOne::MovePlayer(arena, .1f, {1, 0}, true);
+        assert(!arena.playerSprinting);
+    }
+    assert(arena.stamina > 2.f);
+    arena.stamina = 20.f;
+    LevelOne::MovePlayer(arena, .1f, {1, 0}, true);
+    assert(arena.playerSprinting);
+}
+
 void CheckBreadHealing()
 {
     Game::World world;
@@ -551,6 +589,7 @@ int main()
     CheckBossRanks();
     CheckBossGroundImpact();
     CheckBossChain();
+    CheckSprintRecovery();
     CheckBreadHealing();
     CheckEndings();
 }

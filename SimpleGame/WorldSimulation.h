@@ -478,7 +478,7 @@ namespace Society
 
     inline void Attack(Game::World& w, Game::Npc& n, Game::Npc& victim)
     {
-        if (n.life.cooldown > 0 || !victim.life.alive)
+        if (n.life.cooldown > 0 || !victim.life.alive || Game::ResidentIndoors(w, victim))
         {
             return;
         }
@@ -530,7 +530,7 @@ namespace Society
         }
         if (auto* target = Find(w, l.target))
         {
-            if (!target->life.alive || Game::Distance(n.p, target->p) > 300)
+            if (!target->life.alive || Game::Distance(n.p, target->p) > 300 || Game::ResidentIndoors(w, *target))
             {
                 l.target = 0;
             }
@@ -544,7 +544,7 @@ namespace Society
                 bool threat = target.life.activity == Raiding && target.life.target != 0;
                 bool victim = target.life.gold > 5 && target.life.job != Raider && Game::VillageAt(target.p) < 0;
                 if (target.id == n.id || !target.life.alive || target.id == w.story.childId || d > 230 ||
-                    !(l.job == Guardian ? threat : victim))
+                    !(l.job == Guardian ? threat : victim) || Game::ResidentIndoors(w, target))
                 {
                     continue;
                 }
@@ -660,7 +660,7 @@ namespace Society
             return;
         }
         auto* spouse = Find(w, w.player.spouseId);
-        if (!spouse || !spouse->life.alive)
+        if (!spouse || !spouse->life.alive || spouse->returningHome)
         {
             return;
         }
@@ -687,6 +687,76 @@ namespace Society
         spouse->motion.Stop();
     }
 
+    inline void FinishHomeReturn(Game::Npc& npc, Game::Vec home)
+    {
+        npc.p = home;
+        npc.followingPlayer = false;
+        npc.life.target = 0;
+        npc.life.activity = Resting;
+        npc.life.navigation = {};
+        npc.motion.Stop();
+    }
+
+    inline void FinishOvernightReturns(Game::World& w)
+    {
+        for (auto& npc : w.npcs)
+        {
+            if (!npc.life.alive) continue;
+            FinishHomeReturn(npc, Game::NightHome(w, npc));
+            npc.returningHome = false;
+        }
+    }
+
+    inline bool UpdateHomeReturn(Game::World& w, Game::Npc& npc, double dt)
+    {
+        const double hour = Game::WorldHour(w.time);
+        const bool morning = hour >= 7 && hour < 12;
+        if (morning)
+        {
+            npc.returningHome = false;
+            return false;
+        }
+
+        constexpr double walkSpeed = 66, hurrySpeed = 140;
+        const auto home = Game::NightHome(w, npc);
+        const double distance = Game::Distance(npc.p, home);
+        const double timeLeft = (Game::HomeDeadlineHour - hour) * Game::DayDurationSeconds / 24;
+        // Allow for detours around buildings and time waiting for a path search.
+        const double travelEstimate = distance * 1.5 / walkSpeed + 3;
+        if (!npc.returningHome && !Game::HomeHours(w.time) && timeLeft > travelEstimate)
+        {
+            return false;
+        }
+        npc.returningHome = true;
+        npc.followingPlayer = false;
+        auto& life = npc.life;
+        life.target = 0;
+        const bool deadlinePassed = hour >= Game::HomeDeadlineHour ||
+            (hour < 7 && w.time >= Game::DayDurationSeconds);
+        if (distance < 12 || deadlinePassed)
+        {
+            // Resolve unfinished routes at the deadline, including when loading a late save.
+            if (life.activity != Resting || distance >= 12) FinishHomeReturn(npc, home);
+            life.health = std::min(life.maxHealth, life.health + (float)(dt * 2));
+            return true;
+        }
+
+        const auto previous = npc.p;
+        const double speed = hour < 7 ? walkSpeed :
+            std::min(hurrySpeed, std::max(walkSpeed, distance * 1.25 / std::max(1.0, timeLeft)));
+        life.activity = Travelling;
+        if (Move(npc, home, dt, &w.society.navigationBudget, speed))
+        {
+            FinishHomeReturn(npc, home);
+        }
+        else
+        {
+            const auto dx = npc.p.x - previous.x, dy = npc.p.y - previous.y;
+            npc.motion.Update(dx, dy, dx, dy, speed > walkSpeed * 1.25);
+        }
+        return true;
+    }
+
     inline void TickNpc(Game::World& w, Game::Npc& n, double dt, bool playerPresent, bool talking = false)
     {
         InitializeNpc(n);
@@ -699,24 +769,8 @@ namespace Society
         l.playerRetry = std::max(0.0, l.playerRetry - dt);
         l.playerProvoked = std::max(0.0, l.playerProvoked - dt);
         l.playerChase = l.target == -1 ? l.playerChase + dt : 0;
-        if (Game::HomeHours(w.time))
+        if (UpdateHomeReturn(w, n, dt))
         {
-            n.followingPlayer = false;
-            const auto home = Game::NightHome(w, n);
-            l.target = 0;
-            const auto previous = n.p;
-            l.activity = Travelling;
-            if (Move(n, home, dt, &w.society.navigationBudget, 66))
-            {
-                l.activity = Resting;
-                n.motion.Stop();
-                l.health = std::min(l.maxHealth, l.health + (float)(dt * 2));
-            }
-            else
-            {
-                const auto dx = n.p.x - previous.x, dy = n.p.y - previous.y;
-                n.motion.Update(dx, dy, dx, dy);
-            }
             return;
         }
         if (talking && !l.target)
@@ -1274,6 +1328,7 @@ namespace Society
     {
         auto* n = Find(w, id);
         if (!n || !n->life.alive || w.society.playerCooldown > 0 || Game::Distance(n->p, w.player.p) > 65 ||
+            Game::ResidentIndoors(w, *n) ||
             !ClearSegment(w.player.p, n->p) || (id == w.story.childId && !w.story.childComplete))
         {
             return false;

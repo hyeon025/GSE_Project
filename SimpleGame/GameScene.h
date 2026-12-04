@@ -204,31 +204,19 @@ public:
         r.Flush();
     }
 
-    Game::Vec QuestArrowArrivalPosition(Game::Vec projectedTarget) const
+    void DrawQuestArrow(Game::Vec target, float uiScale)
     {
-        projectedTarget.y -= 54 * zoom;
-        return projectedTarget;
-    }
+        const auto player = world.player.p;
+        const auto direction = IsometricView::Project({target.x - player.x, target.y - player.y, 0});
+        const double length = std::hypot(direction.x, direction.y);
+        if (!std::isfinite(length) || length < 1e-6) return;
 
-    void DrawQuestArrow(Game::Vec projectedTarget, bool pointDownAtTarget, double seconds, float uiScale)
-    {
-        Game::Vec heading(0, 1);
-        auto center = QuestArrowArrivalPosition(projectedTarget);
-        if (!pointDownAtTarget)
-        {
-            const auto projectedPlayer = Project(world.player.p);
-            const double dx = projectedTarget.x - projectedPlayer.x;
-            const double dy = projectedTarget.y - projectedPlayer.y;
-            const double length = std::hypot(dx, dy);
-            if (length > 1e-6 && std::isfinite(length))
-            {
-                heading = {dx / length, dy / length};
-            }
-            center = projectedPlayer;
-            center.x += heading.x * 28 * uiScale;
-            center.y = std::max(projectedPlayer.y - 75 * zoom, 112.0 * uiScale);
-        }
-        center.y += 2 * std::sin(seconds * 4) * uiScale;
+        const Game::Vec heading(direction.x / length, direction.y / length);
+        const auto feet = Project(player);
+        // A ground-space circle projects to an ellipse centered at the player's feet.
+        const double radius = 30 / std::hypot(heading.x, heading.y / IsometricView::GroundDepth);
+        const double offset = (radius + 10) * uiScale;
+        const Game::Vec center(feet.x + heading.x * offset, feet.y + heading.y * offset);
 
         const auto point = [&](float forward, float side)
         {
@@ -243,12 +231,12 @@ public:
         };
         const auto frontLeft = point(2, -2.5f);
         const auto frontRight = point(2, 2.5f);
-        const auto rearLeft = point(-14, -2.5f);
-        const auto rearRight = point(-14, 2.5f);
+        const auto rearLeft = point(-10, -2.5f);
+        const auto rearRight = point(-10, 2.5f);
         const Color highlight(1.f, .93f, .58f, .72f);
         const Color gold(1.f, .76f, .31f, .62f);
         const Color shade(.72f, .42f, .10f, .52f);
-        triangle(point(14, 0), point(2, -6), point(2, 6), highlight, gold, gold);
+        triangle(point(12, 0), point(2, -6), point(2, 6), highlight, gold, gold);
         triangle(frontLeft, rearLeft, rearRight, gold, shade, shade);
         triangle(frontLeft, rearRight, frontRight, gold, shade, gold);
     }
@@ -1373,7 +1361,7 @@ public:
 
         const auto* spouse = Game::Spouse(world);
         const bool spousePresent = spouse && Game::Distance(spouse->p, Game::PlayerHouseEntrance()) <= 13;
-        const bool spouseSleeping = spousePresent && (playerSleeping || Game::HomeHours(world.time));
+        const bool spouseSleeping = spousePresent && (playerSleeping || Game::ResidentIndoors(world, *spouse));
         const auto sleeper = [&](double offset, const Game::Npc* npc)
         {
             Art::DrawRequest art;
