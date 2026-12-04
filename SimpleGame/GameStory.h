@@ -244,7 +244,7 @@ namespace Story
                 return L"\ubd89\uc740 \uc608\ubc30\ub2f9\uc5d0\uc11c \uc544\ubca8\ub860\uacfc \ub300\uba74\ud55c\ub2e4.";
             case Child:
                 return s.childId
-                           ? L"\ubcc0\ubc29 \uc57c\uc601\uc9c0\uc5d0\uc11c " + std::to_wstring(s.childId) +
+                           ? std::to_wstring(s.childId) +
                                  L"\ubc88\uc9f8 \uacc4\uc2b9\uc790\uc778 \uc544\uc774\ub97c \ub9cc\ub09c\ub2e4."
                            : L"\uc5ec\uc815\uc744 \uc774\uc5b4\uac04\ub2e4. \ub2e4\uc74c \uc8fd\uc74c\uc5d0\uc11c \ud2b9\ubcc4\ud55c \uacc4\uc2b9\uc790\uac00 \ud0dc\uc5b4\ub09c\ub2e4.";
             case Ruins:
@@ -382,6 +382,73 @@ namespace Story
         return w.story.stage == Ruins && site.kind == Game::Relic && !(w.story.relics & (1 << site.ability));
     }
 
+    inline const Game::Npc* LivingChild(const Game::World& w)
+    {
+        const int id = w.story.childId;
+        if (id <= 0 || id > (int)w.npcs.size()) return nullptr;
+        const auto& child = w.npcs[id - 1];
+        return child.id == id && child.life.alive ? &child : nullptr;
+    }
+
+    inline bool FindQuestTarget(const Game::World& w, Game::Vec& target, Game::Site* prologueSite = nullptr)
+    {
+        if (w.story.stage == Prologue)
+        {
+            Game::Site site{};
+            if (!FindPrologueSite(w, site)) return false;
+            target = site.p;
+            if (prologueSite) *prologueSite = site;
+            return true;
+        }
+
+        double nearest = std::numeric_limits<double>::infinity();
+        const auto consider = [&](Game::Vec position)
+        {
+            const double distance = Game::Distance(w.player.p, position);
+            if (distance < nearest)
+            {
+                nearest = distance;
+                target = position;
+            }
+        };
+        const auto considerSite = [&](Game::Key key)
+        {
+            const auto site = Game::GetSite(key.first, key.second);
+            if (CanInvestigate(w, site)) consider(site.p);
+        };
+
+        switch (w.story.stage)
+        {
+            case Church:
+                considerSite({0, 0});
+                considerSite({-1, 0});
+                considerSite({0, -1});
+                break;
+            case Ruins:
+                for (const auto& key : RuinKeys()) considerSite(key);
+                break;
+            case Successors:
+                for (const auto& npc : w.npcs)
+                {
+                    if (npc.life.alive && npc.origin == 0 && !npc.met && !Game::ResidentIndoors(w, npc))
+                    {
+                        consider(npc.p);
+                    }
+                }
+                break;
+            case Child:
+            case Truth:
+                if (w.story.childComplete) return false;
+                if (const auto* child = LivingChild(w))
+                {
+                    target = Game::ResidentIndoors(w, *child) ? Game::NightHome(w, *child) : child->p;
+                    return true;
+                }
+                break;
+        }
+        return std::isfinite(nearest);
+    }
+
     inline std::wstring Investigate(Game::World& w, const Game::Site& site)
     {
         if (!CanInvestigate(w, site))
@@ -496,11 +563,8 @@ namespace Story
     inline void BeginBattle(Game::World& w, unsigned seed, int mode = 0)
     {
         const int storyMode = AvailableBattle(w);
-        mode = mode ? mode : storyMode;
-        if (!mode)
-        {
-            return;
-        }
+        // Replays start with the village raid while the main quest has no arena encounter.
+        mode = mode ? mode : std::max(1, storyMode);
         auto& battle = w.storyBattle;
         if (battle.encounter != mode || battle.phase != LevelOne::Fighting || !battle.seed)
         {

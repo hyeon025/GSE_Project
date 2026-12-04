@@ -8,7 +8,7 @@
 
 ## Avatar Customization
 
-Open **꾸미기** in the world or combat HUD to edit the player name, motto, hair,
+Open **꾸미기** from the overworld HUD to edit the player name, motto, hair,
 skin, expression and clothing with a live model preview. Gender is fixed to female.
 Apply saves the profile; Cancel discards edits. See [usage and save compatibility](docs/AvatarCustomization.md).
 

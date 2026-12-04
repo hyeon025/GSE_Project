@@ -139,6 +139,14 @@ int main()
     assert(InCombat() && g_World.storyBattle.encounter == 1 && g_Panel == 0);
     assert(g_World.story.villageChoices == 0);
 
+    g_World.storyBattle.active = false;
+    g_World.story.stage = Story::Child;
+    DrawPrologueUi();
+    assert(PrologueButton(StoryBattle).enabled);
+    SpecialKey(GLFW_KEY_F1, 0, 0);
+    assert(InCombat() && g_World.storyBattle.encounter == 1);
+    assert(g_World.story.stage == Story::Child && !g_World.story.childId);
+
     g_LevelView.reset();
     g_Scene.reset();
     g_Renderer.reset();

@@ -123,8 +123,7 @@ enum Action
     Talk = 40,
     Share,
     TrainNpc,
-    EnterLevel = 60,
-    PrologueInspect,
+    PrologueInspect = 61,
     StoryAdvance = 71,
     StoryBattle,
     StoryInvestigate,
@@ -886,6 +885,7 @@ void Act(int action)
     }
     if (action == AvatarOpen)
     {
+        if (InCombat()) return;
         g_ProfileDraft = g_World.player.profile;
         g_ProfileField = 0;
         g_ProfileSelected = false;
@@ -968,7 +968,7 @@ void Act(int action)
         }
         return;
     }
-    if (action == StoryBattle && !InCombat() && !g_Dialog && !g_Panel && Story::AvailableBattle(g_World))
+    if (action == StoryBattle && !InCombat() && !g_Dialog && !g_Panel)
     {
         Story::BeginBattle(g_World, NewLevelSeed());
         g_LevelView.reset(new LevelOneView(*g_Scene, g_World.storyBattle));
@@ -992,11 +992,6 @@ void Act(int action)
             Persist();
             return;
         }
-    }
-    if (action == EnterLevel && !InCombat())
-    {
-        Notify(L"\ub3d9\ubb3c\uc740 \ub9c8\uc744 \uc8fc\ubcc0\uc5d0\uc11c \ub9cc\ub0a0 \uc218 \uc788\uc2b5\ub2c8\ub2e4. F: \uacf5\uaca9");
-        return;
     }
     auto& p = g_World.player;
     if (action == CastInnate || action == CastAdjacent)
@@ -1788,8 +1783,8 @@ void Map(const Vec* questTarget)
         const double divisor = std::max(3.0, std::max(std::abs(offset.x), std::abs(offset.y)) / 84);
         const float mx = x + 96 + (float)(offset.x / divisor);
         const float my = y + 96 + (float)(offset.y / divisor);
-        Box(mx - 5, my - 5, 10, 10, Color(.12f, .10f, .05f));
-        Box(mx - 3, my - 3, 6, 6, Color(1.f, .82f, .38f));
+        Box(mx - 5, my - 5, 10, 10, Color(.13f, .10f, .08f));
+        Box(mx - 3, my - 3, 6, 6, Color(.89f, .72f, .52f));
     }
     const Color mapInk(1.f, .95f, .76f);
     mark(g_World.player.p, mapInk, 3.5f);
@@ -2228,53 +2223,9 @@ constexpr float QuestCardWidth = 350;
 constexpr float QuestCardTop = 104;
 constexpr float PrologueCardBottom = 347;
 
-bool FindStoryQuestTarget(Vec& target)
+const wchar_t* QuestDirections(const World& world)
 {
-    double nearest = std::numeric_limits<double>::infinity();
-    const auto consider = [&](Vec position)
-    {
-        const double distance = Distance(g_World.player.p, position);
-        if (distance < nearest)
-        {
-            nearest = distance;
-            target = position;
-        }
-    };
-    const auto considerSite = [&](Key key)
-    {
-        const auto site = GetSite(key.first, key.second);
-        if (Story::CanInvestigate(g_World, site)) consider(site.p);
-    };
-    switch (g_World.story.stage)
-    {
-        case Story::Church:
-            considerSite({0, 0});
-            considerSite({-1, 0});
-            considerSite({0, -1});
-            break;
-        case Story::Ruins:
-            for (const auto& key : Story::RuinKeys()) considerSite(key);
-            break;
-        case Story::Successors:
-        case Story::Child:
-        case Story::Truth:
-            for (const auto& npc : g_World.npcs)
-            {
-                if (!npc.life.alive) continue;
-                if (g_World.story.stage == Story::Successors ? npc.origin == 0 && !npc.met :
-                    npc.id == g_World.story.childId && !g_World.story.childComplete)
-                {
-                    consider(npc.p);
-                }
-            }
-            break;
-    }
-    return std::isfinite(nearest);
-}
-
-const wchar_t* QuestDirections(int stage)
-{
-    switch (stage)
+    switch (world.story.stage)
     {
         case Story::Successors:
             return L"\uacc4\uc2b9\uc790 \uc138 \uba85\uc744 \ucc3e\uc544\uac00 \ub300\ud654\ud558\uc138\uc694.";
@@ -2283,7 +2234,15 @@ const wchar_t* QuestDirections(int stage)
         case Story::Abelon:
             return L"\ubd89\uc740 \uc608\ubc30\ub2f9\uc5d0 \ub4e4\uc5b4\uac00 \uc544\ubca8\ub860\uc744 \uc4f0\ub7ec\ub728\ub9ac\uc138\uc694.";
         case Story::Child:
-            return L"\ubcc0\ubc29 \uc57c\uc601\uc9c0\ub85c \uac00\uc11c \uc544\uc774\uc640 \ub300\ud654\ud558\uc138\uc694.";
+            if (!world.story.childId)
+            {
+                return L"\ub2e4\uc74c \uc8fd\uc74c \ub4a4 \ubcc0\ubc29 \uc57c\uc601\uc9c0\uc5d0\uc11c \uc544\uc774\ub97c \ub9cc\ub098\uc138\uc694.";
+            }
+            if (const auto* child = Story::LivingChild(world))
+            {
+                if (ResidentIndoors(world, *child)) return L"\uc544\uc774\uac00 \uc544\uce68 7\uc2dc\uc5d0 \ub098\uc624\uba74 \ub300\ud654\ud558\uc138\uc694.";
+            }
+            return L"\uc544\uc774\uc5d0\uac8c \uac00\uc11c \ub300\ud654\ud558\uc138\uc694.";
         case Story::Ruins:
             return L"\uc720\uc801\uc5d0 \uac00\uc11c \uc720\ubb3c \uc5ec\uc12f \uac1c\ub97c \uc870\uc0ac\ud558\uc138\uc694.";
         case Story::Truth:
@@ -2306,7 +2265,7 @@ float DrawStoryQuest(const Vec* target)
 {
     const int stage = g_World.story.stage;
     const std::wstring objective = Story::Objective(g_World);
-    const wchar_t* directions = QuestDirections(stage);
+    const wchar_t* directions = QuestDirections(g_World);
     constexpr float textX = QuestCardLeft + 12, textWidth = QuestCardWidth - 24;
     const bool ending = stage == Story::EndingChoice;
     const bool canAdvance = Story::CanAdvance(g_World);
@@ -2322,7 +2281,7 @@ float DrawStoryQuest(const Vec* target)
     row = Wrap(textX, row + 4, textWidth, directions, g_Muted, 13);
     if (target)
     {
-        Text(textX, row, L"\uae08\ube5b \ud654\uc0b4\ud45c \u00b7 " + std::to_wstring((int)std::ceil(Distance(g_World.player.p, *target))) + L"m",
+        Text(textX, row, L"\ubaa9\ud45c\uae4c\uc9c0 " + std::to_wstring((int)std::ceil(Distance(g_World.player.p, *target))) + L"m",
              g_Accent, 13);
         row += 22;
     }
@@ -2489,21 +2448,15 @@ void RenderUI()
     bool hasQuestTarget = false;
     if (showGameHud)
     {
-        const bool prologue = g_World.story.stage == Story::Prologue;
+        Site prologueSite{};
+        hasQuestTarget = Story::FindQuestTarget(g_World, questTarget, &prologueSite);
         float questBottom = PrologueCardBottom;
-        if (prologue)
+        if (g_World.story.stage == Story::Prologue)
         {
-            Site site{};
-            hasQuestTarget = Story::FindPrologueSite(g_World, site);
-            if (hasQuestTarget)
-            {
-                questTarget = site.p;
-            }
-            DrawPrologueGuide(hasQuestTarget ? &site : nullptr);
+            DrawPrologueGuide(hasQuestTarget ? &prologueSite : nullptr);
         }
         else
         {
-            hasQuestTarget = FindStoryQuestTarget(questTarget);
             questBottom = DrawStoryQuest(hasQuestTarget ? &questTarget : nullptr);
         }
         if (hasQuestTarget)
@@ -2577,10 +2530,7 @@ void RenderUI()
     if (showGameHud)
     {
         Map(hasQuestTarget ? &questTarget : nullptr);
-        if (Story::AvailableBattle(g_World))
-        {
-            AddButton(w - 224, 345, 208, 38, L"\uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
-        }
+        AddButton(w - 224, 345, 208, 38, L"\uc804\ud22c\uc7a5 \uc785\uc7a5  F1", StoryBattle);
     }
     PaperPanel(0, h - 76, w, 76);
     Text(
@@ -2791,10 +2741,6 @@ void Display()
             {
                 DrawHomeUi();
             }
-            else if (g_Panel == 4)
-            {
-                AvatarPanel();
-            }
             else if (InCombat())
             {
                 g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
@@ -2805,7 +2751,6 @@ void Display()
                 {
                     DrawInventoryHotbar(64.f);
                 }
-                AddButton(UiWidth() - 186, 286, 160, 32, L"\uafb8\ubbf8\uae30", AvatarOpen);
             }
             else
             {
@@ -3341,9 +3286,9 @@ void SpecialKey(int key, int, int)
         std::cout << "[Art] reload=" << (loaded ? "ok" : "failed; previous catalog retained") << '\n';
         return;
     }
-    if (key == GLFW_KEY_F1 && !InCombat())
+    if (key == GLFW_KEY_F1)
     {
-        Act(EnterLevel);
+        Act(StoryBattle);
         return;
     }
     if (key == GLFW_KEY_F6 && g_Renderer)
@@ -3841,7 +3786,7 @@ int main(int argc, char** argv)
     Visibility(glfwGetWindowAttrib(g_Window, GLFW_FOCUSED));
     std::cout << "Story battles: auto-fire | WASD move | Shift sprint | Esc/P pause\n"
               << "F6 toggle post-processing | F9 mute/unmute audio\n"
-              << "WASD move | Shift sprint | E interact | M world map | 1-3 choose | Q innate | R adjacent\n"
+              << "WASD move | Shift sprint | E interact | M world map | F1 arena | 1-3 choose | Q innate | R adjacent\n"
               << "J journal | C abilities | wheel zoom | Esc close panel | window close saves\n";
     while (!glfwWindowShouldClose(g_Window))
     {

@@ -215,7 +215,7 @@ public:
         const auto feet = Project(player);
         // A ground-space circle projects to an ellipse centered at the player's feet.
         const double radius = 30 / std::hypot(heading.x, heading.y / IsometricView::GroundDepth);
-        const double offset = (radius + 10) * uiScale;
+        const double offset = (radius + 9) * uiScale;
         const Game::Vec center(feet.x + heading.x * offset, feet.y + heading.y * offset);
 
         const auto point = [&](float forward, float side)
@@ -229,16 +229,14 @@ public:
         {
             r.Triangle((float)a.x, (float)a.y, (float)b.x, (float)b.y, (float)c.x, (float)c.y, ca, cb, cc);
         };
-        const auto frontLeft = point(2, -2.5f);
-        const auto frontRight = point(2, 2.5f);
-        const auto rearLeft = point(-10, -2.5f);
-        const auto rearRight = point(-10, 2.5f);
-        const Color highlight(1.f, .93f, .58f, .72f);
-        const Color gold(1.f, .76f, .31f, .62f);
-        const Color shade(.72f, .42f, .10f, .52f);
-        triangle(point(12, 0), point(2, -6), point(2, 6), highlight, gold, gold);
-        triangle(frontLeft, rearLeft, rearRight, gold, shade, shade);
-        triangle(frontLeft, rearRight, frontRight, gold, shade, gold);
+        const Color outline(.13f, .10f, .08f, .96f);
+        const Color bronze(.73f, .49f, .31f, .94f), shade(.49f, .29f, .20f, .92f);
+        const Color ridge(.89f, .72f, .52f, .96f);
+        // Two faces and an inset tail give the ground marker a forged arrowhead silhouette.
+        triangle(point(16, 0), point(-10, -10), point(-4, 0), outline, outline, outline);
+        triangle(point(16, 0), point(-4, 0), point(-10, 10), outline, outline, outline);
+        triangle(point(12, 0), point(-7, -6), point(-2, 0), ridge, bronze, ridge);
+        triangle(point(12, 0), point(-2, 0), point(-7, 6), bronze, ridge, shade);
     }
 
     WorldPlayerActor& SyncPlayer()

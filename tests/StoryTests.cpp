@@ -123,6 +123,44 @@ void CheckPrologueGuidance()
     }
 }
 
+void CheckLocationQuestTargets()
+{
+    Game::World world;
+    Game::Vec target;
+    Game::Site prologue{};
+    assert(Story::FindQuestTarget(world, target, &prologue));
+    assert(Game::Distance(target, prologue.p) == 0);
+    world.story.villageChoices = Story::PrologueChoiceMask;
+    assert(Story::AvailableBattle(world) && !Story::FindQuestTarget(world, target));
+
+    world.story.stage = Story::Church;
+    const auto camp = Game::GetSite(0, 0);
+    world.player.p = camp.p;
+    assert(Story::FindQuestTarget(world, target) && Game::Distance(target, camp.p) == 0);
+    Story::Investigate(world, camp);
+    assert(Story::FindQuestTarget(world, target) && Game::Distance(target, camp.p) > 0);
+
+    world.story.stage = Story::Successors;
+    world.npcs.resize(2);
+    world.npcs[0].p = {world.player.p.x + 20, world.player.p.y};
+    world.npcs[1].p = {world.player.p.x + 40, world.player.p.y};
+    assert(Story::FindQuestTarget(world, target) && Game::Distance(target, world.npcs[0].p) == 0);
+    world.npcs[0].met = true;
+    assert(Story::FindQuestTarget(world, target) && Game::Distance(target, world.npcs[1].p) == 0);
+
+    for (auto stage : {Story::Abelon, Story::FirstGrave, Story::Enoch, Story::Keeper, Story::EndingChoice})
+    {
+        world.story.stage = stage;
+        assert(!Story::FindQuestTarget(world, target));
+    }
+
+    world.story.stage = Story::Child;
+    assert(!Story::AvailableBattle(world) && !Story::FindQuestTarget(world, target));
+    Story::BeginBattle(world, 456);
+    assert(world.storyBattle.active && world.storyBattle.encounter == 1);
+    assert(world.story.stage == Story::Child && world.story.childId == 0);
+}
+
 void CheckSuccessionAndStory()
 {
     Game::World world;
@@ -159,6 +197,8 @@ void CheckSuccessionAndStory()
     assert(world.story.stage == Story::Child);
     assert(world.npcs.back().origin == 1);
     assert(world.story.childId == 0);
+    Game::Vec questTarget;
+    assert(!Story::FindQuestTarget(world, questTarget));
     size_t before = world.npcs.size();
     Story::FinishBattle(world);
     assert(world.npcs.size() == before);
@@ -167,6 +207,19 @@ void CheckSuccessionAndStory()
     Game::Die(world);
     assert(world.npcs.size() == before + 1);
     assert(world.story.childId == world.npcs.back().id);
+    auto& child = world.npcs.back();
+    assert(Story::FindQuestTarget(world, questTarget) && Game::Distance(child.p, questTarget) == 0);
+    child.p = Game::VillageCenter(1);
+    assert(Story::FindQuestTarget(world, questTarget) && Game::Distance(questTarget, child.p) == 0);
+    child.life.village = 1;
+    child.home = Game::HouseEntrance(1, 0);
+    const auto home = Game::NightHome(world, child);
+    child.p = {home.x, home.y - 5};
+    child.life.activity = Society::Resting;
+    world.time = 200;
+    assert(Game::ResidentIndoors(world, child));
+    assert(Story::FindQuestTarget(world, questTarget) && Game::Distance(questTarget, home) == 0);
+    world.time = 0;
     Story::Talk(world, world.npcs.back());
     assert(world.story.stage == Story::Ruins);
     for (const auto& key : Story::RuinKeys())
@@ -583,6 +636,7 @@ int main()
 {
     CheckPrologueChoices();
     CheckPrologueGuidance();
+    CheckLocationQuestTargets();
     CheckSuccessionAndStory();
     CheckArenaBossPatterns();
     CheckBossPhaseTwo();
