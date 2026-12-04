@@ -306,11 +306,21 @@ void Renderer::Filter(GLuint source, RenderTarget* targets, bool highlights, flo
     }
 }
 
-void Renderer::EndWorld()
+void Renderer::EndWorld(Color daylight)
 {
     FlushBatch(BatchBreak::Pass);
     if (!m_RenderingHdr)
     {
+        if (daylight.r != 1.f || daylight.g != 1.f || daylight.b != 1.f)
+        {
+            constexpr float displayGamma = 1.f / 2.2f;
+            glBlendFuncSeparate(GL_DST_COLOR, GL_ZERO, GL_ZERO, GL_ONE);
+            Rect(0, 0, (float)m_Width, (float)m_Height,
+                 Color(std::pow(daylight.r, displayGamma), std::pow(daylight.g, displayGamma),
+                       std::pow(daylight.b, displayGamma)));
+            FlushBatch(BatchBreak::Pass);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        }
         m_Pass = Pass::Interface;
         return;
     }
@@ -337,6 +347,7 @@ void Renderer::EndWorld()
     glUseProgram(m_Composite);
     glUniform1i(glGetUniformLocation(m_Composite, "u_Enabled"), settings.enabled ? 1 : 0);
     glUniform1f(glGetUniformLocation(m_Composite, "u_Exposure"), settings.exposure);
+    glUniform3f(glGetUniformLocation(m_Composite, "u_Daylight"), daylight.r, daylight.g, daylight.b);
     glUniform1f(glGetUniformLocation(m_Composite, "u_BloomStrength"), settings.bloomStrength);
     glUniform3f(
         glGetUniformLocation(m_Composite, "u_Vignette"),

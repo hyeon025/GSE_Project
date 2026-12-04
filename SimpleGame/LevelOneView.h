@@ -902,8 +902,8 @@ public:
         );
         if (level.noticeTimer > 0 && !paused && level.phase == LevelOne::Fighting)
         {
-            PaperPanel((width - 600) * .5f, height - 120, 600, 42);
-            Text((width - 600) * .5f + 16, height - 110, level.notice, PixelUi::Ink(), 15);
+            PaperPanel((width - 600) * .5f, height - 188, 600, 42);
+            Text((width - 600) * .5f + 16, height - 178, level.notice, PixelUi::Ink(), 15);
         }
         if (!showBossClearBanner && (paused || level.phase != LevelOne::Fighting || level.judgementPending))
         {

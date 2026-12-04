@@ -56,7 +56,8 @@ public:
         Character = 7,
         VillageBuilding = 8,
         Grass = 9,
-        Imported = 10
+        Imported = 10,
+        InventoryIcon = 11
     };
 
     Renderer(int width, int height);
@@ -92,7 +93,7 @@ public:
     void SetProfilingLogInterval(double seconds);
 
     void BeginWorld();
-    void EndWorld();
+    void EndWorld(Color daylight = Color(1.f, 1.f, 1.f));
 
     const PostProcessingSettings& GetPostProcessing() const
     {

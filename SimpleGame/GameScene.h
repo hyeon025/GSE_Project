@@ -725,13 +725,13 @@ public:
         }
     }
 
-    void UpdateSociety(float dt, bool playerPresent)
+    void UpdateSociety(float dt, bool playerPresent, int conversationNpc = 0)
     {
         auto& simulation = simulationGraph.GetOrCreate<CallbackActor>({SimulationNode}, 0);
         simulation.renderable = false;
-        simulation.update = [this, playerPresent](float step)
+        simulation.update = [this, playerPresent, conversationNpc](float step)
         {
-            Society::Update(world, step, playerPresent);
+            Society::Update(world, step, playerPresent, conversationNpc);
         };
         simulationGraph.Update(dt);
         Wildlife::Update(world,dt,playerPresent);
@@ -934,6 +934,44 @@ public:
         BuildRock(-22 * zoom, 4 * zoom, .6f, seed, alpha);
     }
 
+    static void SetNpcArt(Art::DrawRequest& request, const Game::Npc& npc)
+    {
+        request.assets = npc.artParts.empty() ? Art::Assets().Recipe((unsigned)npc.id) : npc.artParts;
+        request.style = Art::Styles::Npc((unsigned)npc.id);
+        if (!npc.artParts.empty())
+        {
+            request.style.skin = (unsigned)npc.artPalettes[0];
+            request.style.hair = (unsigned)npc.artPalettes[1];
+            request.style.cloth = (unsigned)npc.artPalettes[2];
+        }
+    }
+
+    void DrawNpcPortrait(const Game::Npc& npc, float x, float y, float scale, double time)
+    {
+        Art::DrawRequest portrait;
+        SetNpcArt(portrait, npc);
+        portrait.x = x;
+        portrait.y = y;
+        portrait.scale = scale;
+        portrait.yaw = Art::FacingYaw(CharacterFacing::Front);
+        portrait.clip = "Idle";
+        portrait.seconds = time;
+        portrait.pixelDepth = true;
+        portrait.preciseDepth = true;
+        portrait.deferAnimation = true;
+        portrait.priorityAnimation = true;
+        portrait.animationStream = (std::uint64_t(1) << 62) | (unsigned)npc.id;
+        if (!Art::Draw(r, portrait))
+        {
+            CharacterMesh::Appearance appearance;
+            appearance.facing = CharacterFacing::Front;
+            appearance.pose = CharacterMotion::IdlePose;
+            appearance.ability = (unsigned)npc.ability;
+            appearance.armed = npc.archetype == 0;
+            DrawPersonFallback(x, y, scale, appearance, 0);
+        }
+    }
+
     void Person(
         Game::Vec p,
         Game::Ability ability,
@@ -965,18 +1003,17 @@ public:
         appearance.armed = !player && archetype == 0;
         float x = (float)screen.x, y = (float)screen.y;
         Art::DrawRequest imported;
-        imported.assets =
-            (!cameraOverride && id > 0 && id <= (int)world.npcs.size())
-                ? world.npcs[id - 1].artParts
-                : (player ? Art::Assets().PlayerRecipe(world.player.profile.hairShape, world.player.profile.outfit)
-                          : Art::Assets().Recipe((unsigned)id));
-        imported.style = player ? world.player.profile.style : Art::Styles::Npc((unsigned)id);
-        imported.hitFlash = hitFlash;
-        if(!player && !cameraOverride && id>0 && id<=(int)world.npcs.size())
+        if (!player && !cameraOverride && id > 0 && id <= (int)world.npcs.size())
         {
-            const auto& palettes=world.npcs[id-1].artPalettes;
-            imported.style.skin=(unsigned)palettes[0];imported.style.hair=(unsigned)palettes[1];imported.style.cloth=(unsigned)palettes[2];
+            SetNpcArt(imported, world.npcs[id - 1]);
         }
+        else
+        {
+            imported.assets = player ? Art::Assets().PlayerRecipe(world.player.profile.hairShape, world.player.profile.outfit)
+                                     : Art::Assets().Recipe((unsigned)id);
+            imported.style = player ? world.player.profile.style : Art::Styles::Npc((unsigned)id);
+        }
+        imported.hitFlash = hitFlash;
         imported.x = x;
         imported.y = y;
         imported.scale = scale;
@@ -1002,6 +1039,11 @@ public:
         {
             return;
         }
+        DrawPersonFallback(x, y, scale, appearance, hitFlash);
+    }
+
+    void DrawPersonFallback(float x, float y, float scale, const CharacterMesh::Appearance& appearance, float hitFlash)
+    {
         r.Ellipse(
             x + 12 * scale,
             y + 5 * scale,

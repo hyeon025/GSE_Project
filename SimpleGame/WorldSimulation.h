@@ -647,7 +647,7 @@ namespace Society
         return {r.taskX,r.taskY};
     }
 
-    inline void TickNpc(Game::World& w, Game::Npc& n, double dt, bool playerPresent)
+    inline void TickNpc(Game::World& w, Game::Npc& n, double dt, bool playerPresent, bool talking = false)
     {
         InitializeNpc(n);
         auto& l = n.life;
@@ -659,6 +659,11 @@ namespace Society
         l.playerRetry = std::max(0.0, l.playerRetry - dt);
         l.playerProvoked = std::max(0.0, l.playerProvoked - dt);
         l.playerChase = l.target == -1 ? l.playerChase + dt : 0;
+        if (talking && !l.target)
+        {
+            n.motion.Update(w.player.p.x - n.p.x, w.player.p.y - n.p.y, 0, 0);
+            return;
+        }
         if (l.movingTo >= 0 && l.health >= l.maxHealth * .35f && !l.target)
         {
             l.activity = Travelling;
@@ -1054,7 +1059,7 @@ namespace Society
         }
     }
 
-    inline void Update(Game::World& w, double dt, bool playerPresent)
+    inline void Update(Game::World& w, double dt, bool playerPresent, int conversationNpc = 0)
     {
         if (!std::isfinite(dt) || dt <= 0)
         {
@@ -1107,7 +1112,8 @@ namespace Society
             const size_t count = w.npcs.size();
             for (size_t i = 0; i < count; ++i)
             {
-                TickNpc(w, w.npcs[i], .1, playerPresent);
+                const bool talking = playerPresent && conversationNpc > 0 && w.npcs[i].id == conversationNpc;
+                TickNpc(w, w.npcs[i], .1, playerPresent, talking);
             }
             Births(w);
             w.dirty = true;

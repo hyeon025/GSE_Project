@@ -64,6 +64,8 @@ Ability g_Secondary = Matter;
 int g_MouseX = 0, g_MouseY = 0;
 bool g_Dialog = false, g_DeathConfirm = false, g_SaveBlocked = false, g_Focused = true;
 bool g_NpcEconomy = false;
+std::wstring g_NpcDialogue;
+bool g_NpcTalkAwarded = false;
 double g_Autosave = 0;
 std::unique_ptr<World> g_PendingWorldSave;
 std::future<bool> g_WorldSaveJob;
@@ -149,6 +151,9 @@ enum Action
     AffinityVillage,
     AffinityMet,
     WorldMapOpen,
+    NpcDialogueContinue,
+    InventoryOpen,
+    InventorySlotFirst,
     AvatarHairColor = 200,
     AvatarSkin = 220,
     AvatarHairShape = 240,
@@ -159,6 +164,23 @@ enum Action
 };
 
 constexpr int WorldMapPanel = 6;
+constexpr int InventoryPanel = 7;
+constexpr unsigned char InventoryLeft = 128, InventoryRight = 129;
+
+struct InventoryItem
+{
+    const wchar_t* name;
+    const wchar_t* description;
+};
+
+constexpr InventoryItem InventoryItems[] = {
+    {L"\ube75", L"\uba39\uc73c\uba74 \uc0dd\uba85\uc744 \ucd5c\ub300 30 \ud68c\ubcf5\ud569\ub2c8\ub2e4."},
+    {L"\uc57d\ucd08", L"\ubd80\uc0c1\ub2f9\ud55c \ud589\uc778\uc774\ub098 \uc8fc\ubbfc\uc744 \uce58\ub8cc\ud560 \ub54c \uc0ac\uc6a9\ud569\ub2c8\ub2e4."},
+    {L"\ubaa9\uc7ac", L"\uc57c\uc601\uc9c0\ub97c \uc218\ub9ac\ud558\uac70\ub098 \uc8fc\ubbfc\uc758 \uc0c8 \uc0b6\uc744 \ub3c4\uc6b8 \ub54c \uc0ac\uc6a9\ud569\ub2c8\ub2e4."},
+    {L"\uae30\uc5b5 \ud30c\ud3b8", L"\uae30\uc5b5\uc774 \uae43\ub4e0 \uc81c\ub2e8\uc5d0 \ubc14\uce60 \uc218 \uc788\uc2b5\ub2c8\ub2e4."}
+};
+static_assert(sizeof(InventoryItems) / sizeof(InventoryItems[0]) == InventoryItemCount, "Missing inventory item metadata");
+int g_InventorySlot = 0, g_InventoryDrag = -1;
 
 void AbilityUse(bool secondary);
 
@@ -468,8 +490,20 @@ std::vector<Choice> Choices()
     }
     if (g_TargetKind == 2)
     {
+        if (g_TargetIndex < 0 || g_TargetIndex >= (int)g_World.npcs.size())
+        {
+            return c;
+        }
         const auto& n = g_World.npcs[g_TargetIndex];
-        if (!n.life.alive || Distance(n.p, p.p) > 90)
+        if (!n.life.alive)
+        {
+            return c;
+        }
+        if (!g_NpcDialogue.empty())
+        {
+            return {{L"\uacc4\uc18d", NpcDialogueContinue, true}};
+        }
+        if (Distance(n.p, p.p) > 90)
         {
             return c;
         }
@@ -496,8 +530,9 @@ std::vector<Choice> Choices()
         c.push_back({L"\uac70\ub798 / \uc804\ud22c", NpcEconomy, true});
         double talkWait = Affinity::Remaining(g_World.society.elapsed, n.affinity.lastTalk, Affinity::TalkCooldown);
         std::wstring talkReward = n.relationship >= 100 ? L"\ucd5c\ub300 \ud638\uac10\ub3c4" : talkWait > 1e-8
-            ? L"\ubcf4\uc0c1\uae4c\uc9c0 " + std::to_wstring((int)std::ceil(talkWait)) + L"\ucd08" : L"\ud638\uac10\ub3c4 +5";
-        c.push_back({L"\uc0b4\uc544\uc628 \uc774\uc57c\uae30\ub97c \ub4e3\ub294\ub2e4  \u00b7  " + talkReward, Talk, true});
+            ? L"\ud638\uac10\ub3c4 \ubcf4\uc0c1\uae4c\uc9c0 " + std::to_wstring((int)std::ceil(talkWait)) + L"\ucd08"
+            : L"\ud638\uac10\ub3c4 +" + std::to_wstring(Affinity::Amount(Affinity::Conversation));
+        c.push_back({L"\ub2e4\uc2dc \ub300\ud654\ud558\uae30  \u00b7  " + talkReward, Talk, true});
         c.push_back({L"\ube75\uc744 \ub098\ub208\ub2e4  \u00b7  \ube75 1", Share, p.bread > 0 && n.relationship < 100});
         bool related = Adjacent(p.ability, n.ability);
         c.push_back(
@@ -660,12 +695,47 @@ std::wstring Description()
     }
 }
 
+bool CanSelectInventorySlots()
+{
+    if (g_Panel == InventoryPanel)
+    {
+        return true;
+    }
+    return !g_Dialog && !g_Panel && (!InCombat() ||
+        (!g_LevelView->paused && !CurrentLevel().judgementPending && CurrentLevel().phase == LevelOne::Fighting));
+}
+
 void Act(int action)
 {
+    if (action == InventoryOpen)
+    {
+        const bool closing = g_Panel == InventoryPanel;
+        if (!closing && (g_Dialog || g_Panel == 4 ||
+            (InCombat() && (g_LevelView->paused || CurrentLevel().judgementPending ||
+                (CurrentLevel().phase != LevelOne::Fighting && !LevelOne::HasNextBoss(CurrentLevel()))))))
+        {
+            return;
+        }
+        g_Panel = closing ? 0 : InventoryPanel;
+        g_InventoryDrag = -1;
+        if (!g_Panel) g_InventorySlot %= InventoryColumns;
+        g_Buttons.clear();
+        std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+        return;
+    }
+    if (action >= InventorySlotFirst && action < InventorySlotFirst +
+        (g_Panel == InventoryPanel ? InventoryCapacity : InventoryColumns))
+    {
+        if (CanSelectInventorySlots())
+        {
+            g_InventorySlot = action - InventorySlotFirst;
+        }
+        return;
+    }
     if (action == UseBread)
     {
         const bool encounter = InCombat();
-        if (!g_Focused || g_Dialog || g_Panel ||
+        if (!g_Focused || g_Dialog || (g_Panel && g_Panel != InventoryPanel) ||
             (encounter && (g_LevelView->paused || CurrentLevel().judgementPending ||
                            CurrentLevel().phase != LevelOne::Fighting)))
         {
@@ -681,6 +751,10 @@ void Act(int action)
             Notify(L"\ube75\uc744 \uba39\uc5c8\uc2b5\ub2c8\ub2e4. \uc0dd\uba85 +" + std::to_wstring((int)std::ceil(restored)));
             QueueWorldSave();
         }
+        return;
+    }
+    if (g_Panel == InventoryPanel)
+    {
         return;
     }
     if (action == AffinityOpen && !InCombat() && g_Panel != 4)
@@ -849,6 +923,7 @@ void Act(int action)
     if (action == Close)
     {
         g_Dialog = false;
+        g_NpcDialogue.clear();
         g_DeathConfirm = false;
         g_Panel = 0;
         g_Buttons.clear();
@@ -872,14 +947,15 @@ void Act(int action)
     }
     if (action == Open || action == PrologueInspect)
     {
+        if (g_Dialog || InCombat() || (action == PrologueInspect && g_Panel))
+        {
+            return;
+        }
         g_NpcEconomy = false;
+        g_NpcDialogue.clear();
         RefreshTargets();
         if (action == PrologueInspect)
         {
-            if (g_Dialog || g_Panel || InCombat())
-            {
-                return;
-            }
             Site site{};
             if (!Story::FindPrologueSite(g_World, site) || Distance(g_World.player.p, site.p) >= InteractionRange)
             {
@@ -908,7 +984,11 @@ void Act(int action)
         g_Panel = 0;
         g_Buttons.clear();
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
-        return;
+        if (g_TargetKind != 2)
+        {
+            return;
+        }
+        action = Talk;
     }
     if (!g_Dialog)
     {
@@ -944,6 +1024,12 @@ void Act(int action)
     if (g_TargetKind == 2)
     {
         auto& n = g_World.npcs[g_TargetIndex];
+        if (action == NpcDialogueContinue)
+        {
+            g_NpcDialogue.clear();
+            g_Buttons.clear();
+            return;
+        }
         if (action == NpcEconomy || action == NpcSocial)
         {
             g_NpcEconomy = action == NpcEconomy;
@@ -965,9 +1051,14 @@ void Act(int action)
         }
         if (action == Talk)
         {
+            const int previousAffinity = n.relationship;
             Story::Talk(g_World, n);
-            Notify(Story::NpcLine(g_World, n));
+            g_NpcTalkAwarded = n.relationship > previousAffinity;
+            g_NpcDialogue = Story::NpcLine(g_World, n);
             g_World.Record(Remembered);
+            g_Buttons.clear();
+            QueueWorldSave();
+            return;
         }
         if (action == Share)
         {
@@ -1285,6 +1376,7 @@ void AddButton(float x, float y, float w, float h, const std::wstring& label, in
         case StoryBattle:
         case StoryAdvance:
         case Open:
+        case Talk:
         case AvatarApply:
         case HealHerb:
         case UseBread:
@@ -1313,6 +1405,164 @@ void DrawBreadButton(float x, float y, float health, float maxHealth)
     const auto& player = g_World.player;
     AddButton(x, y, 150, 29, L"\ube75 \uba39\uae30  B  (" + std::to_wstring(player.bread) + L")",
               UseBread, CanEatBread(player, health, maxHealth));
+}
+
+void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
+{
+    static constexpr int pixels = 12;
+    static const char* const sprites[][pixels] = {
+        {
+            "............", "............", ".....111....", "...1122311..",
+            "..12344331..", ".1234354321.", ".1343344321.", ".1334432321.",
+            ".1223333221.", "..11222211..", "....1111....", "............"
+        },
+        {
+            "............", ".......11...", "......1431..", "...11.1431..",
+            "..1341131...", "..1332531...", "...12251.11.", "....251.1431",
+            "..112511431.", ".134251331..", "..11151111..", ".....1......"
+        },
+        {
+            "............", "....1111....", "...123331...", "..12333311..",
+            ".1243333241.", ".1243232431.", ".1123234341.", "..132324431.",
+            "..123244321.", "...11223211.", ".....1111...", "............"
+        },
+        {
+            "......11....", ".....1451...", "....145341..", "...1454331..",
+            "..13544321..", "..1543321...", ".14534321...", ".1434331....",
+            "..134321....", "...1231.....", "....11......", "............"
+        }
+    };
+    static const Color palettes[][5] = {
+        {{.18f,.095f,.055f}, {.44f,.23f,.11f}, {.66f,.39f,.17f}, {.86f,.60f,.27f}, {.96f,.76f,.41f}},
+        {{.09f,.14f,.09f}, {.25f,.34f,.16f}, {.38f,.52f,.25f}, {.65f,.72f,.37f}, {.63f,.47f,.25f}},
+        {{.15f,.09f,.055f}, {.36f,.22f,.13f}, {.53f,.34f,.20f}, {.73f,.55f,.32f}, {.83f,.65f,.42f}},
+        {{.13f,.13f,.20f}, {.27f,.26f,.43f}, {.45f,.43f,.61f}, {.67f,.64f,.79f}, {.87f,.79f,.94f}}
+    };
+    g_Renderer->CachedMesh(Renderer::MeshKind::InventoryIcon, slot, x * g_UiScale, y * g_UiScale,
+        size * g_UiScale / pixels, opacity, [slot]
+        {
+            for (int row = 0; row < pixels; ++row)
+            {
+                const char* line = sprites[slot][row];
+                for (int col = 0; col < pixels;)
+                {
+                    const int start = col++;
+                    while (col < pixels && line[col] == line[start]) ++col;
+                    if (line[start] != '.')
+                    {
+                        g_Renderer->Rect((float)start, (float)row, (float)(col - start), 1, palettes[slot][line[start] - '1']);
+                    }
+                }
+            }
+        }, false);
+}
+
+bool DrawInventorySlot(float x, float y, float size, int slot, bool detailed = false)
+{
+    const int item = g_World.player.inventory[slot];
+    const bool hover = (detailed || g_Panel != InventoryPanel) && Hover(x, y, size, size);
+    g_Buttons.push_back({x, y, size, size, InventorySlotFirst + slot, true, L""});
+    const Color edge = detailed ? Color(.245f, .177f, .128f) : Color(.31f, .22f, .15f);
+    const Color bronze = detailed ? Color(.51f, .386f, .255f) : Color(.64f, .47f, .29f);
+    const Color selected(.86f, .68f, .42f);
+    if (detailed)
+    {
+        Box(x, y, size, size, hover ? Color(.245f, .182f, .14f) : Color(.159f, .123f, .099f));
+    }
+    else
+    {
+        Box(x + 2, y + 3, size, size, Color(.045f, .035f, .028f, .65f));
+        Box(x, y, size, size, hover ? Color(.24f, .19f, .14f) : Color(.155f, .122f, .096f));
+    }
+    PixelUi::Frame(Box, x, y, size, size, 2, edge, bronze);
+    if (slot == g_InventorySlot || hover)
+    {
+        const Color highlight = slot == g_InventorySlot ? selected : bronze;
+        PixelUi::Frame(Box, x + 2, y + 2, size - 4, size - 4, 1, highlight, highlight);
+    }
+    if (!detailed)
+    {
+        Text(x + 5, y + 3, std::to_wstring(slot + 1), Color(.73f, .63f, .48f), 10);
+    }
+    const int count = InventoryQuantity(g_World.player, item);
+    if (count <= 0 || (detailed && slot == g_InventoryDrag))
+    {
+        return hover;
+    }
+    const float iconSize = size >= 64 ? 42.f : 36.f;
+    const float iconY = detailed ? y + (size - iconSize) * .5f : y + 7;
+    DrawInventoryIcon(item - 1, x + (size - iconSize) * .5f, iconY, iconSize, 1.f);
+    if (detailed)
+    {
+        return hover;
+    }
+    const auto amount = std::to_wstring(count);
+    const int textSize = std::min(14, (int)((size - 12) / (amount.size() * .61f)));
+    const float amountWidth = amount.size() * textSize * .61f;
+    Box(x + size - amountWidth - 9, y + size - 17, amountWidth + 6, 14, Color(.08f, .06f, .045f, .88f));
+    Text(x + size - amountWidth - 6, y + size - 18, amount, Color(.95f, .87f, .73f), textSize);
+    return hover;
+}
+
+void DrawInventoryTooltip(int item, float centerX, float bottom)
+{
+    constexpr float width = 284, height = 91;
+    const float x = std::max(8.f, std::min(UiWidth() - width - 8, centerX - width * .5f));
+    const float y = std::max(8.f, bottom - height);
+    const Color edge(.37f, .26f, .17f);
+    Box(x, y, width, height, Color(.14f, .108f, .086f, .98f));
+    PixelUi::Frame(Box, x, y, width, height, 2, edge, Color(.68f, .5f, .3f));
+    Text(x + 14, y + 8, InventoryItems[item - 1].name, Color(.94f, .77f, .51f), 17);
+    Wrap(x + 14, y + 35, width - 28, InventoryItems[item - 1].description, Color(.90f, .84f, .72f), 14);
+}
+
+void DrawInventoryHotbar(float footerHeight)
+{
+    constexpr float size = 54, step = 60;
+    const float x = (UiWidth() - InventoryColumns * step + step - size) * .5f;
+    const float y = UiHeight() - footerHeight - size - 8;
+    int hovered = -1;
+    for (int slot = 0; slot < InventoryColumns; ++slot)
+    {
+        if (DrawInventorySlot(x + slot * step, y, size, slot)) hovered = slot;
+    }
+    AddButton(x + InventoryColumns * step + 3, y + 15, 44, 28, L"Tab", InventoryOpen);
+    if (hovered >= 0 && g_World.player.inventory[hovered])
+    {
+        DrawInventoryTooltip(g_World.player.inventory[hovered], x + hovered * step + size * .5f, y - 7);
+    }
+}
+
+void DrawInventory()
+{
+    g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
+    g_Buttons.erase(std::remove_if(g_Buttons.begin(), g_Buttons.end(),
+                    [](const Button& button) { return button.action != InventoryOpen; }), g_Buttons.end());
+    constexpr float slotSize = 68, step = 72, padding = 18;
+    constexpr float width = (InventoryColumns - 1) * step + slotSize + 2 * padding;
+    constexpr float height = (InventoryRows - 1) * step + slotSize + 2 * padding;
+    const float x = std::max(386.f, (UiWidth() - width) * .5f), y = (UiHeight() - height) * .5f - 24;
+    Box(x + 4, y + 6, width, height, Color(.049f, .036f, .029f, .66f));
+    Box(x, y, width, height, Color(.253f, .178f, .125f));
+    const Color outline(.088f, .061f, .048f);
+    PixelUi::Frame(Box, x, y, width, height, 2, outline, outline);
+    PixelUi::Frame(Box, x + 2, y + 2, width - 4, height - 4, 3,
+                  Color(.346f, .244f, .161f), Color(.57f, .43f, .274f));
+    Box(x + 9, y + 9, width - 18, height - 18, Color(.296f, .212f, .153f));
+    PixelUi::Frame(Box, x + 9, y + 9, width - 18, height - 18, 2,
+                  Color(.199f, .149f, .113f), Color(.45f, .329f, .209f));
+    for (int slot = 0; slot < InventoryCapacity; ++slot)
+    {
+        const float slotX = x + padding + slot % InventoryColumns * step;
+        const float slotY = y + padding + slot / InventoryColumns * step;
+        DrawInventorySlot(slotX, slotY, slotSize, slot, true);
+    }
+    if (g_InventoryDrag >= 0)
+    {
+        const int item = g_World.player.inventory[g_InventoryDrag];
+        if (item) DrawInventoryIcon(item - 1, g_MouseX / g_UiScale - 20, g_MouseY / g_UiScale - 20, 40, .91f);
+    }
+    g_Renderer->Flush();
 }
 
 void IconButton(float x, float y, int action, const std::wstring& label)
@@ -2119,6 +2369,94 @@ void DrawPrologueGuide(const Site* site)
     AddButton(263, 286, 99, 32, L"\uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
 }
 
+void DrawNpcDialogue(const Npc& npc, bool showGain, float gainProgress)
+{
+    const float width = std::min(960.f, UiWidth() - 96);
+    constexpr float height = 152;
+    const float x = (UiWidth() - width) * .5f, y = UiHeight() - height - 94;
+    const Color edge(.065f, .049f, .039f), paper(.17f, .132f, .105f), bronze(.40f, .29f, .18f);
+    const Color lettering(.94f, .87f, .74f), title(.95f, .78f, .53f);
+    const auto steppedBox = [](float left, float top, float w, float h, Color color)
+    {
+        Box(left + 9, top, w - 18, 3, color);
+        Box(left + 4, top + 3, w - 8, 5, color);
+        Box(left, top + 8, w, h - 16, color);
+        Box(left + 4, top + h - 8, w - 8, 5, color);
+        Box(left + 9, top + h - 3, w - 18, 3, color);
+    };
+
+    Box(0, 0, UiWidth(), UiHeight(), Color(.08f, .06f, .05f, .32f));
+    const float portraitX = x + 128;
+    g_Scene->DrawNpcPortrait(npc, portraitX * g_UiScale, (y + 52) * g_UiScale, 3.45f * g_UiScale, glfwGetTime());
+
+    steppedBox(x + 3, y + 5, width, height, Color(.055f, .04f, .032f, .66f));
+    steppedBox(x, y, width, height, edge);
+    steppedBox(x + 3, y + 3, width - 6, height - 6, bronze);
+    steppedBox(x + 4, y + 4, width - 8, height - 15, paper);
+    Wrap(x + 30, y + 38, width - 60, g_NpcDialogue, lettering, 20);
+
+    const std::wstring name = npc.Name();
+    const float tabWidth = std::max(126.f, name.size() * 19.f + 36);
+    const float tabX = portraitX - tabWidth * .5f, tabY = y - 17;
+    steppedBox(tabX, tabY, tabWidth, 37, edge);
+    steppedBox(tabX + 3, tabY + 3, tabWidth - 6, 31, bronze);
+    steppedBox(tabX + 4, tabY + 4, tabWidth - 8, 24, paper);
+    Text(PixelUi::ButtonLabelX(tabX, tabWidth, name, 18), tabY + 7, name, title, 18);
+    if (g_NpcTalkAwarded && showGain && npc.id == g_AffinityFeedback.npcId)
+    {
+        DrawAffinityGain(tabX + tabWidth + 16, tabY + 5, gainProgress);
+    }
+
+    const Color arrow = Hover(x, y, width, height) ? title : Color(.73f, .55f, .35f);
+    for (int step = 0; step < 5; ++step)
+    {
+        Box(x + width - 38 + 2 * step, y + height - 31 + 3 * step, 22 - 4 * step, 3, arrow);
+    }
+    g_Buttons.push_back({x, y, width, height, NpcDialogueContinue, true, L"\uacc4\uc18d"});
+}
+
+std::wstring WorldClockLabel(double hour)
+{
+    const wchar_t* phase = hour < 5.5 || hour >= 20 ? L"\ubc24"
+                         : hour < 10 ? L"\uc544\uce68" : hour < 16 ? L"\ub0ae" : L"\uc800\ub141";
+    const int minutes = (int)(hour * 60);
+    wchar_t clock[32] = {};
+    swprintf_s(clock, L"%ls  %02d:%02d", phase, minutes / 60, minutes % 60);
+    return clock;
+}
+
+Color WorldDaylight(double hour)
+{
+    struct LightKey
+    {
+        double hour;
+        Color light;
+    };
+    static const LightKey keys[] = {
+        {0.0, Color(.32f, .42f, .65f)},
+        {4.5, Color(.32f, .42f, .65f)},
+        {6.0, Color(.88f, .74f, .60f)},
+        {9.5, Color(1.f, .97f, .88f)},
+        {14.0, Color(1.f, 1.f, 1.f)},
+        {17.8, Color(.97f, .60f, .42f)},
+        {20.5, Color(.44f, .46f, .65f)},
+        {24.0, Color(.32f, .42f, .65f)}
+    };
+    for (size_t i = 1; i < sizeof(keys) / sizeof(keys[0]); ++i)
+    {
+        if (hour <= keys[i].hour)
+        {
+            const auto& from = keys[i - 1];
+            const auto& to = keys[i];
+            const float t = (float)IsometricView::SmoothUnit((hour - from.hour) / (to.hour - from.hour));
+            return Color(from.light.r + (to.light.r - from.light.r) * t,
+                         from.light.g + (to.light.g - from.light.g) * t,
+                         from.light.b + (to.light.b - from.light.b) * t);
+        }
+    }
+    return keys[0].light;
+}
+
 void RenderUI()
 {
     if (g_Panel == 4)
@@ -2136,9 +2474,10 @@ void RenderUI()
     }
     auto& p = g_World.player;
     float w = UiWidth(), h = UiHeight();
+    const bool showGameHud = !g_Dialog && (!g_Panel || g_Panel == InventoryPanel);
     Site prologueTarget{};
     const Site* prologueSite = nullptr;
-    if (!g_Dialog && !g_Panel)
+    if (showGameHud)
     {
         const bool prologue = g_World.story.stage == Story::Prologue;
         if (prologue)
@@ -2214,20 +2553,12 @@ void RenderUI()
     );
     Text(w - 215, 19, L"\uc0b4\uc544\uc788\ub294 \uc8fc\ubbfc  " + std::to_wstring(alive), g_Ink, 18);
     Text(w - 215, 49, L"\ub098\uc758 \uc8fd\uc74c  " + std::to_wstring(g_World.deaths), g_Muted, 14);
-    if (!g_Panel && !g_Dialog)
+    Text(w - 370, 17, WorldClockLabel(Game::WorldHour(g_World.time)), g_Accent, 17);
+    if (showGameHud)
     {
         Map(prologueSite);
     }
     PaperPanel(0, h - 76, w, 76);
-    Text(
-        24,
-        h - 59,
-        L"\ube75  " + std::to_wstring(p.bread) + L"     \uc57d\ucd08  " + std::to_wstring(p.herbs) +
-            L"     \ubaa9\uc7ac  " + std::to_wstring(p.wood) + L"     \uae30\uc5b5 \ud30c\ud3b8  " +
-            std::to_wstring(p.fragments),
-        g_Ink,
-        15
-    );
     Text(
         24,
         h - 30,
@@ -2238,7 +2569,7 @@ void RenderUI()
     IconButton(w - 160, h - 58, Journal, L"\uae30\ub85d");
     IconButton(w - 112, h - 58, Abilities, L"\ub2a5\ub825");
     IconButton(w - 64, h - 58, SaveNow, L"\uc800\uc7a5");
-    if (!g_Dialog && !g_Panel)
+    if (showGameHud)
     {
         AddButton(300, 14, 112, 28, L"\uafb8\ubbf8\uae30", AvatarOpen);
         AddButton(424, 14, 116, 28, L"\ud638\uac10\ub3c4  H", AffinityOpen);
@@ -2255,19 +2586,21 @@ void RenderUI()
         CastAdjacent,
         p.training[g_Secondary] > 0 && p.stamina >= 25
     );
-    if (g_TargetKind >= 0 && !g_Dialog && !g_Panel)
+    if (g_TargetKind >= 0 && showGameHud)
     {
-        float cw = 500, cx = (w - cw) * .5f;
+        const bool resident = g_TargetKind == 2;
+        const float cw = 500.f, cx = (w - cw) * .5f;
         std::wstring name = TargetName();
         if (name.size() > 22)
         {
             name = name.substr(0, 21) + L"...";
         }
-        PaperPanel(cx, h - 153, cw, 60);
-        Text(cx + 16, h - 136, name, g_Ink, 15);
-        AddButton(cx + cw - 110, h - 143, 100, 40, L"\uc0b4\ud3b4\ubcf4\uae30", Open);
+        PaperPanel(cx, h - 208, cw, 60);
+        Text(cx + 16, h - 191, name, g_Ink, 15);
+        AddButton(cx + cw - 110, h - 198, 100, 40,
+            resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30", Open);
     }
-    if (g_Panel)
+    if (g_Panel && g_Panel != InventoryPanel)
     {
         if (g_Panel == 5)
         {
@@ -2284,7 +2617,7 @@ void RenderUI()
     }
     const float gainProgress = (float)((glfwGetTime() - g_AffinityFeedback.startedAt) / AffinityFeedbackDuration);
     const bool showGain = g_AffinityFeedback.gain > 0 && gainProgress >= 0 && gainProgress < 1;
-    if (showGain && !g_Dialog && !g_Panel)
+    if (showGain && showGameHud)
     {
         const auto* resident = Society::Find(g_World, g_AffinityFeedback.npcId);
         if (resident && resident->life.alive)
@@ -2302,6 +2635,12 @@ void RenderUI()
     if (g_Dialog)
     {
         g_Buttons.clear();
+        if (!g_NpcDialogue.empty() && g_TargetKind == 2 && !g_DeathConfirm)
+        {
+            DrawNpcDialogue(g_World.npcs[g_TargetIndex], showGain, gainProgress);
+            g_Renderer->Flush();
+            return;
+        }
         Box(0, 0, w, h, PixelUi::Shade());
         auto choices = Choices();
         float dw = 640, dh = std::max(372.f, 184.f + choices.size() * 48.f);
@@ -2345,12 +2684,16 @@ void RenderUI()
             );
         }
     }
-    if (g_ToastTime > 0 && !g_Dialog && !g_Panel)
+    if (g_ToastTime > 0 && showGameHud)
     {
         const float tw = std::min(g_ToastAtTop ? 480.f : 720.f, w - 48);
-        const float y = g_ToastAtTop ? 108.f : h - 225;
+        const float y = g_ToastAtTop ? 108.f : h - (g_TargetKind >= 0 ? 277 : 208);
         PaperPanel((w - tw) * .5f, y, tw, 60);
         Wrap((w - tw) * .5f + 18, y + 11, tw - 36, g_Toast, g_Ink, 15);
+    }
+    if (showGameHud)
+    {
+        DrawInventoryHotbar(76.f);
     }
     g_Renderer->Flush();
 }
@@ -2361,6 +2704,7 @@ void Display()
     {
         return;
     }
+    g_World.player.inventory = InventoryLayout(g_World.player);
     g_Renderer->SetGameFrameTiming(g_UpdateMs, g_PreviousSwapMs);
     g_Renderer->BeginFrame();
     g_Renderer->BeginWorld();
@@ -2373,7 +2717,7 @@ void Display()
         g_Scene->cameraOverride = false;
         g_Scene->Render(g_TargetKind, g_TargetIndex, g_Sites);
     }
-    g_Renderer->EndWorld();
+    g_Renderer->EndWorld(InCombat() ? Color(1.f, 1.f, 1.f) : WorldDaylight(Game::WorldHour(g_World.time)));
     g_Scene->DrawOverlay(
         []
         {
@@ -2390,12 +2734,17 @@ void Display()
                 if (!g_LevelView->paused && !level.judgementPending && level.phase == LevelOne::Fighting)
                 {
                     DrawBreadButton(UiWidth() - 230, 49, level.health, LevelOne::MaxHealth(level));
+                    DrawInventoryHotbar(64.f);
                 }
                 AddButton(UiWidth() - 186, 286, 160, 32, L"\uafb8\ubbf8\uae30", AvatarOpen);
             }
             else
             {
                 RenderUI();
+            }
+            if (g_Panel == InventoryPanel)
+            {
+                DrawInventory();
             }
         }
     );
@@ -2417,6 +2766,7 @@ void Update(float dt)
         g_Scene->playerMotion.Stop();
         return;
     }
+    const bool inventoryOpen = g_Panel == InventoryPanel;
     if (InCombat())
     {
         if (!g_Focused || g_LevelView->paused || CurrentLevel().judgementPending)
@@ -2433,15 +2783,16 @@ void Update(float dt)
         int kills = level.kills;
         int souls = level.souls;
         auto previous = level.p;
-        auto input = MovementInput();
+        const auto input = inventoryOpen ? IsometricView::Point{} : MovementInput();
+        const bool sprinting = !inventoryOpen && g_Keys[' '];
         LevelOne::Point movement(input.x, input.y);
-        g_LevelView->Update(dt, movement, g_Keys[' ']);
+        g_LevelView->Update(dt, movement, sprinting);
         g_Scene->playerMotion.Update(
             movement.x,
             movement.y,
             level.p.x - previous.x,
             level.p.y - previous.y,
-            g_Keys[' '] && level.stamina > 2
+            sprinting && level.stamina > 2
         );
         if (waitingForBoss)
         {
@@ -2454,6 +2805,10 @@ void Update(float dt)
         g_World.player.echo[0] += (level.kills - kills) * 3;
         g_World.player.echo[3] += level.souls - souls;
         const bool fightEnded = wasFighting && level.phase != LevelOne::Fighting;
+        if (inventoryOpen && (level.judgementPending || (fightEnded && !LevelOne::HasNextBoss(level))))
+        {
+            Act(InventoryOpen);
+        }
         if (wasFighting)
         {
             g_World.time += dt;
@@ -2510,19 +2865,25 @@ void Update(float dt)
     }
     g_World.time += dt;
     int previousDeaths = g_World.deaths;
-    g_Scene->UpdateSociety(dt, true);
-    WorldCombat::Update(g_World,dt,!g_Dialog && !g_Panel);
+    const int conversationNpc = g_Dialog && g_TargetKind == 2 && g_TargetIndex >= 0 &&
+        g_TargetIndex < (int)g_World.npcs.size() ? g_World.npcs[g_TargetIndex].id : 0;
+    g_Scene->UpdateSociety(dt, true, conversationNpc);
+    WorldCombat::Update(g_World, dt, !g_Dialog && (!g_Panel || inventoryOpen));
     Story::UpdateWorld(g_World);
     if (g_World.deaths != previousDeaths)
     {
+        if (inventoryOpen) Act(InventoryOpen);
         g_Dialog = g_DeathConfirm = false;
         g_Panel = 0;
         Notify(Story::DeathMessage(g_World));
     }
     if (g_Dialog && g_TargetKind == 2 &&
-        (!g_World.npcs[g_TargetIndex].life.alive || Distance(g_World.npcs[g_TargetIndex].p, g_World.player.p) > 90))
+        (g_TargetIndex < 0 || g_TargetIndex >= (int)g_World.npcs.size() ||
+         !g_World.npcs[g_TargetIndex].life.alive ||
+         (g_NpcDialogue.empty() && Distance(g_World.npcs[g_TargetIndex].p, g_World.player.p) > 90)))
     {
         g_Dialog = false;
+        g_NpcDialogue.clear();
     }
     if (g_Dialog || g_Panel)
     {
@@ -2648,8 +3009,8 @@ void Idle()
     UpdateAudio(dt, encounter);
     if (g_Monitor)
     {
-        bool paused =
-            !g_Focused || g_Panel == 4 || (InCombat() && (g_LevelView->paused || CurrentLevel().judgementPending));
+        bool paused = !g_Focused || g_Panel == 4 ||
+            (InCombat() && (g_LevelView->paused || CurrentLevel().judgementPending));
         g_Monitor->Publish(g_World, paused);
     }
     g_Autosave += dt;
@@ -2687,9 +3048,37 @@ void KeyDown(unsigned char key, int, int)
         return;
     }
     g_Keys[key] = true;
+    if (key == '\t' || (g_Panel == InventoryPanel && key == 27))
+    {
+        Act(InventoryOpen);
+        return;
+    }
     if (key == 'b')
     {
         Act(UseBread);
+        return;
+    }
+    if (CanSelectInventorySlots())
+    {
+        if (key >= '1' && key < '1' + InventoryColumns)
+        {
+            Act(InventorySlotFirst + key - '1');
+            return;
+        }
+        if (key == InventoryLeft || key == InventoryRight)
+        {
+            const int direction = key == InventoryLeft ? -1 : 1;
+            const int slots = g_Panel == InventoryPanel ? InventoryCapacity : InventoryColumns;
+            Act(InventorySlotFirst + (g_InventorySlot + direction + slots) % slots);
+            return;
+        }
+    }
+    if (g_Panel == InventoryPanel)
+    {
+        if (key == '\r' && g_World.player.inventory[g_InventorySlot] == BreadItem)
+        {
+            Act(UseBread);
+        }
         return;
     }
     if (InCombat())
@@ -2716,6 +3105,11 @@ void KeyDown(unsigned char key, int, int)
     }
     if (g_Dialog)
     {
+        if (key == '\r' && !g_NpcDialogue.empty())
+        {
+            Act(NpcDialogueContinue);
+            return;
+        }
         if (key >= '1' && key <= '9')
         {
             auto c = Choices();
@@ -2810,15 +3204,52 @@ void SpecialKey(int key, int, int)
     }
 }
 
+int InventorySlotUnderCursor()
+{
+    for (const auto& button : g_Buttons)
+    {
+        const int slot = button.action - InventorySlotFirst;
+        if (slot >= 0 && slot < InventoryCapacity && Hover(button.x, button.y, button.w, button.h))
+        {
+            return slot;
+        }
+    }
+    return -1;
+}
+
 void Mouse(int button, int state, int x, int y)
 {
     g_MouseX = x;
     g_MouseY = y;
+    if (g_Panel == InventoryPanel && button == GLFW_MOUSE_BUTTON_LEFT)
+    {
+        const int slot = InventorySlotUnderCursor();
+        auto& player = g_World.player;
+        player.inventory = InventoryLayout(player);
+        if (state == GLFW_RELEASE)
+        {
+            if (slot >= 0 && g_InventoryDrag >= 0 && slot != g_InventoryDrag && player.inventory[g_InventoryDrag])
+            {
+                std::swap(player.inventory[slot], player.inventory[g_InventoryDrag]);
+                g_InventorySlot = slot;
+                g_World.dirty = true;
+                QueueWorldSave();
+            }
+            g_InventoryDrag = -1;
+            return;
+        }
+        if (state == GLFW_PRESS && slot >= 0)
+        {
+            g_InventorySlot = slot;
+            g_InventoryDrag = player.inventory[slot] ? slot : -1;
+            return;
+        }
+    }
     if (button != GLFW_MOUSE_BUTTON_LEFT || state != GLFW_PRESS)
     {
         return;
     }
-    if (g_Panel == 4 || InCombat())
+    if (g_Panel == 4 || g_Panel == InventoryPanel || InCombat())
     {
         for (auto i = g_Buttons.rbegin(); i != g_Buttons.rend(); ++i)
         {
@@ -2831,6 +3262,10 @@ void Mouse(int button, int state, int x, int y)
         if (g_Panel == 4)
         {
             g_ProfileField = 0;
+            return;
+        }
+        if (g_Panel == InventoryPanel)
+        {
             return;
         }
         LevelCommand(g_LevelView->Hit(x, y));
@@ -2855,7 +3290,7 @@ void Motion(int x, int y)
 
 void Wheel(int, int direction, int, int)
 {
-    if (g_Panel == 4)
+    if (g_Panel == 4 || g_Panel == InventoryPanel)
     {
         return;
     }
@@ -2895,6 +3330,7 @@ void Visibility(int state)
     g_Focused = state == GLFW_TRUE;
     if (!g_Focused)
     {
+        g_InventoryDrag = -1;
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
         GameAudio::Context context;
         context.audible = false;
@@ -3155,13 +3591,29 @@ int main(int argc, char** argv)
             {
                 mapped = '0' + key - GLFW_KEY_0;
             }
+            else if (key >= GLFW_KEY_KP_1 && key <= GLFW_KEY_KP_4)
+            {
+                mapped = '1' + key - GLFW_KEY_KP_1;
+            }
+            else if (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT)
+            {
+                mapped = key == GLFW_KEY_LEFT ? InventoryLeft : InventoryRight;
+            }
             else if (key == GLFW_KEY_ESCAPE)
             {
                 mapped = 27;
             }
+            else if (key == GLFW_KEY_TAB)
+            {
+                mapped = '\t';
+            }
             else if (key == GLFW_KEY_SPACE)
             {
                 mapped = ' ';
+            }
+            else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER)
+            {
+                mapped = '\r';
             }
             if (mapped < 0)
             {

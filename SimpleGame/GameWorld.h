@@ -148,17 +148,63 @@ namespace Game
         float yaw = 0;
     };
 
+    constexpr int InventoryColumns = 4, InventoryRows = 3;
+    constexpr int InventoryCapacity = InventoryColumns * InventoryRows;
+    constexpr int BreadItem = 1, InventoryItemCount = 4;
+
     struct Player
     {
         PlayerProfile profile;
         Vec p, checkpoint;
         float health = 100, stamina = 100;
         int bread = 3, herbs = 1, wood = 0, fragments = 0;
+        std::array<int, InventoryCapacity> inventory = {};
         Ability ability = Fate;
         std::array<int, AbilityCount> training = {};
         std::array<int, 7> echo = {};
         double exploration = 0;
     };
+
+    inline int InventoryQuantity(const Player& player, int item)
+    {
+        static const int Player::* quantities[] = {&Player::bread, &Player::herbs, &Player::wood, &Player::fragments};
+        return item >= 1 && item <= InventoryItemCount ? player.*quantities[item - 1] : 0;
+    }
+
+    inline std::array<int, InventoryCapacity> InventoryLayout(const Player& player)
+    {
+        auto slots = player.inventory;
+        bool present[InventoryItemCount + 1] = {};
+        for (int& item : slots)
+        {
+            if (InventoryQuantity(player, item) <= 0 || present[item])
+            {
+                item = 0;
+            }
+            else
+            {
+                present[item] = true;
+            }
+        }
+        for (int item = 1; item <= InventoryItemCount; ++item)
+        {
+            if (!present[item] && InventoryQuantity(player, item) > 0)
+            {
+                auto free = std::find(slots.begin(), slots.end(), 0);
+                if (free != slots.end()) *free = item;
+            }
+        }
+        return slots;
+    }
+
+    // Keep the calendar tied to the elapsed time already stored in world saves.
+    constexpr double DayDurationSeconds = 300.0;
+
+    inline double WorldHour(double elapsed)
+    {
+        const double hoursPassed = std::fmod(elapsed, DayDurationSeconds) * 24.0 / DayDurationSeconds;
+        return std::fmod(6.0 + hoursPassed, 24.0);
+    }
 
     constexpr float BreadHealing = 30.f;
 
@@ -898,6 +944,9 @@ namespace Game
         Society::Write(f, w.society);
         WriteProfile(f, p.profile);
         Affinity::Write(f, w);
+        f << "INVENTORY 1";
+        for (int item : InventoryLayout(p)) f << ' ' << item;
+        f << '\n';
         f.flush();
         bool ok = f.good();
         f.close();
@@ -1143,6 +1192,17 @@ namespace Game
         {
             return false;
         }
+        std::string section;
+        if (version >= 10 && (f >> section) && section == "INVENTORY")
+        {
+            int layoutVersion = 0;
+            if (!(f >> layoutVersion) || layoutVersion != 1) return false;
+            for (int& item : p.inventory)
+            {
+                if (!(f >> item) || item < 0 || item > InventoryItemCount) return false;
+            }
+        }
+        p.inventory = InventoryLayout(p);
         // Older saves preserve the actual relationship; derived training trust must agree with it.
         for (auto& n : result.npcs) n.trust = std::min(3, std::max(0, n.relationship / 25));
         w = result;

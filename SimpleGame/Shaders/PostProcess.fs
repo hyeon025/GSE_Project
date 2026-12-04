@@ -5,6 +5,7 @@ uniform sampler2D u_Bloom;
 uniform sampler2D u_SoftScene;
 uniform bool u_Enabled;
 uniform float u_Exposure;
+uniform vec3 u_Daylight;
 uniform float u_BloomStrength;
 uniform vec3 u_Vignette;
 uniform vec3 u_EdgeBlur;
@@ -18,12 +19,16 @@ vec3 filmic(vec3 color)
 void main()
 {
     vec3 color = texture(u_Source, v_Uv).rgb;
+    float radius = length((v_Uv - 0.5) * 2.0);
     if (u_Enabled)
     {
-        // Normalize each screen axis: both portrait and landscape retain a clear center.
-        float radius = length((v_Uv - 0.5) * 2.0);
         float softness = smoothstep(u_EdgeBlur.y, u_EdgeBlur.z, radius) * u_EdgeBlur.x;
         color = mix(color, texture(u_SoftScene, v_Uv).rgb, softness);
+    }
+    float emissive = smoothstep(1.0, 2.0, max(max(color.r, color.g), color.b));
+    color *= mix(u_Daylight, vec3(1.0), emissive);
+    if (u_Enabled)
+    {
         color += texture(u_Bloom, v_Uv).rgb * u_BloomStrength;
         color = filmic(color * u_Exposure);
         float vignette = smoothstep(u_Vignette.y, u_Vignette.z, radius);
