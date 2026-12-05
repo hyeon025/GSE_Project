@@ -155,9 +155,11 @@ and affiliation; monitor filters follow the received village catalog.
 
 The game exports read-only JSON snapshots once per second to
 `%LOCALAPPDATA%/GSE_Project/Monitor/snapshot.json` through a background file writer.
-The game starts the local monitor server in the background (Python 3.9+). Open
-`http://127.0.0.1:8765/` for NPC status, village aggregates, live combat mob counts,
-events and a settlement map. No external packages or network services are required.
+The game starts the local monitor server in the background (Python 3.9+) and
+opens the dashboard in the default browser once the server is ready. The default
+address is `http://127.0.0.1:8765/`. The dashboard shows NPC status, village
+aggregates, live combat mob counts, events and a settlement map.
+No external packages or network services are required.
 The server binds only to loopback. If the default port is busy, check
 `%LOCALAPPDATA%/GSE_Project/Monitor/startup.log` for the actual URL.
 See [the monitoring guide](docs/WorldMonitor.md) for the JSON contract, count

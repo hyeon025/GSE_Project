@@ -41,7 +41,7 @@ namespace
         }
 
         std::wstring command = L"\"" + powershell + L"\" -NoProfile -NonInteractive -File \"" +
-            launcher + L"\" -Background -Automatic -Snapshot \"" + snapshot + L"\"";
+            launcher + L"\" -Background -Automatic -OpenBrowser -Snapshot \"" + snapshot + L"\"";
         STARTUPINFOW startup = {};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION process = {};

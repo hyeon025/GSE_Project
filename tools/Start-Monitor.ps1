@@ -3,7 +3,8 @@ param(
     [string]$Snapshot = (Join-Path $env:LOCALAPPDATA 'GSE_Project/Monitor/snapshot.json'),
     [string]$PythonPath,
     [switch]$Background,
-    [switch]$Automatic
+    [switch]$Automatic,
+    [switch]$OpenBrowser
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,16 @@ $root = Split-Path $PSScriptRoot -Parent
 $snapshotPath = [IO.Path]::GetFullPath($Snapshot)
 $lastPort = [Math]::Min(65535, $Port + 20)
 $logs = Split-Path $snapshotPath -Parent
+
+function Open-Dashboard([string]$Url) {
+    if (-not $OpenBrowser) { return }
+    try {
+        Start-Process -FilePath "$Url/"
+        Write-Output "Opened dashboard: $Url/"
+    } catch {
+        Write-Warning "Could not open the default browser. Open $Url/ manually. $($_.Exception.Message)"
+    }
+}
 
 if ($Automatic) {
     # Game instances that share a snapshot also share one startup attempt at a time.
@@ -25,7 +36,7 @@ if ($Automatic) {
         New-Item -ItemType Directory -Path $logs -Force | Out-Null
         Start-Transcript -LiteralPath (Join-Path $logs 'startup.log') | Out-Null
         $transcribing = $true
-        & $PSCommandPath -Port $Port -Snapshot $snapshotPath -PythonPath $PythonPath -Background
+        & $PSCommandPath -Port $Port -Snapshot $snapshotPath -PythonPath $PythonPath -Background -OpenBrowser:$OpenBrowser
     } catch {
         Write-Host "Monitor startup failed: $($_.Exception.Message)"
         throw
@@ -48,6 +59,7 @@ for ($candidate = $Port; $candidate -le $lastPort; $candidate++) {
             $health.bridge.snapshotPath -eq $snapshotPath) {
             Write-Output "Monitor already running: $url/"
             Write-Output "Source status: $($health.status)"
+            Open-Dashboard $url
             return
         }
     } catch { }
@@ -98,7 +110,7 @@ if (-not $python) {
 }
 if (-not $python) { throw 'Python 3.9+ is required. No working Python runtime was found.' }
 
-if (-not $Background) {
+if (-not $Background -and -not $OpenBrowser) {
     & $python $server --port $Port --snapshot $snapshotPath
     if ($LASTEXITCODE -ne 0) { throw "Monitor server exited with code $LASTEXITCODE." }
     return
@@ -108,7 +120,7 @@ New-Item -ItemType Directory -Path $logs -Force | Out-Null
 $stdout = Join-Path $logs "server-$Port.log"
 $stderr = Join-Path $logs "server-$Port.error.log"
 $process = Start-Process -FilePath $python -WindowStyle Hidden -PassThru -WorkingDirectory $root `
-    -ArgumentList @('"' + $server + '"', '--port', "$Port", '--snapshot', '"' + $snapshotPath + '"') `
+    -ArgumentList @(('"' + $server + '"'), '--port', "$Port", '--snapshot', ('"' + $snapshotPath + '"')) `
     -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 $url = "http://127.0.0.1:$Port"
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
@@ -120,6 +132,7 @@ for ($attempt = 0; $attempt -lt 20; $attempt++) {
             Write-Output "JSON: $url/api/state"
             Write-Output "Source status: $($health.status) | PID: $($process.Id)"
             Write-Output "Log: $stdout"
+            Open-Dashboard $url
             return
         }
     } catch { }
