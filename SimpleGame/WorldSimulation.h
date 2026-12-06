@@ -769,6 +769,11 @@ namespace Society
         l.playerRetry = std::max(0.0, l.playerRetry - dt);
         l.playerProvoked = std::max(0.0, l.playerProvoked - dt);
         l.playerChase = l.target == -1 ? l.playerChase + dt : 0;
+        if (talking && n.id == w.player.spouseId)
+        {
+            n.motion.Update(w.player.p.x - n.p.x, w.player.p.y - n.p.y, 0, 0);
+            return;
+        }
         if (UpdateHomeReturn(w, n, dt))
         {
             return;

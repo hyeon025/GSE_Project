@@ -9,8 +9,21 @@ enum class CharacterFacing : std::uint32_t
     Front,
     Back,
     Left,
-    Right
+    Right,
+    FrontLeft,
+    FrontRight,
+    BackLeft,
+    BackRight
 };
+
+inline IsometricView::Point FacingDirection(CharacterFacing facing)
+{
+    static constexpr IsometricView::Point directions[] = {
+        {0, 1}, {0, -1}, {-1, 0}, {1, 0},
+        {-1, 1}, {1, 1}, {-1, -1}, {1, -1}
+    };
+    return directions[static_cast<unsigned>(facing)];
+}
 
 struct CharacterMotion
 {
@@ -33,28 +46,17 @@ struct CharacterMotion
         sprinting = moving && run;
         double x = moving ? deltaX : inputX;
         double y = moving ? deltaY : inputY;
-        // Compare screen-space axes, compensating for isometric vertical compression.
-        auto projected = IsometricView::Project({x, y, 0});
-        double horizontal = projected.x;
-        double vertical = projected.y / IsometricView::GroundDepth;
-        if (std::abs(horizontal) > .0001 || std::abs(vertical) > .0001)
+        // Choose the nearest of the eight visible directions using actual travel.
+        const auto projected = IsometricView::Project({x, y, 0});
+        if (std::abs(projected.x) > .0001 || std::abs(projected.y) > .0001)
         {
-            if (std::abs(horizontal) > std::abs(vertical) * 1.05)
-            {
-                facing = horizontal < 0 ? CharacterFacing::Left : CharacterFacing::Right;
-            }
-            else if (std::abs(vertical) > std::abs(horizontal) * 1.05)
-            {
-                facing = vertical < 0 ? CharacterFacing::Back : CharacterFacing::Front;
-            }
-            // Exact diagonals retain a compatible heading; otherwise prefer front/back.
-            else if ((facing == CharacterFacing::Left && horizontal >= 0) ||
-                     (facing == CharacterFacing::Right && horizontal <= 0) ||
-                     (facing == CharacterFacing::Back && vertical >= 0) ||
-                     (facing == CharacterFacing::Front && vertical <= 0))
-            {
-                facing = vertical < 0 ? CharacterFacing::Back : CharacterFacing::Front;
-            }
+            static constexpr CharacterFacing octants[] = {
+                CharacterFacing::Front, CharacterFacing::FrontRight, CharacterFacing::Right,
+                CharacterFacing::BackRight, CharacterFacing::Back, CharacterFacing::BackLeft,
+                CharacterFacing::Left, CharacterFacing::FrontLeft
+            };
+            const long index = std::lround(std::atan2(projected.x, projected.y) / (Cycle / 8));
+            facing = octants[(index + 8) % 8];
         }
         stepPhase = moving ? travel / (sprinting ? RunStride : WalkStride) * Cycle : 0;
         // Retain the cycle through a stop and Walk/Run changes; no random world-time pose on restart.

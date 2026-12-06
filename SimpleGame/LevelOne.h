@@ -131,35 +131,39 @@ namespace LevelOne
 
     inline BossPattern CurrentBossPattern(const Enemy& enemy, int encounter = 0, bool phaseTwo = false)
     {
-        // Keep the existing even/odd attack rules used by Enoch's story traits.
+        if (encounter == 3)
+        {
+            static constexpr BossPattern normal[] = {
+                BossPattern::Slam, BossPattern::Shockwave, BossPattern::Crossfire, BossPattern::Volley,
+                BossPattern::Quake, BossPattern::Shockwave, BossPattern::TwinStrike, BossPattern::Sweep
+            };
+            static constexpr BossPattern enraged[] = {
+                BossPattern::TwinStrike, BossPattern::Volley, BossPattern::Crossfire, BossPattern::Shockwave,
+                BossPattern::Sweep, BossPattern::Slam, BossPattern::Quake, BossPattern::Shockwave
+            };
+            return (phaseTwo ? enraged : normal)[enemy.attack % 8];
+        }
+        if (encounter == 2 && !phaseTwo)
+        {
+            static constexpr BossPattern attacks[] = {
+                BossPattern::Crossfire, BossPattern::Volley, BossPattern::TwinStrike, BossPattern::Slam,
+                BossPattern::Sweep, BossPattern::Shockwave, BossPattern::Quake, BossPattern::Volley
+            };
+            return attacks[enemy.attack % 8];
+        }
+        if (encounter == 1 && !phaseTwo && enemy.attack % 8 == 2)
+        {
+            return BossPattern::TwinStrike;
+        }
         if (enemy.attack % 2 == 0)
         {
-            if (encounter != 3)
-            {
-                if (encounter == 2 && !phaseTwo && enemy.attack % 8 == 2)
-                {
-                    return BossPattern::TwinStrike;
-                }
-                if (phaseTwo && enemy.attack % 8 == 0)
-                {
-                    return BossPattern::TwinStrike;
-                }
-                if (phaseTwo && enemy.attack % 8 == 2)
-                {
-                    return BossPattern::Crossfire;
-                }
-                if (enemy.attack % 8 == 4)
-                {
-                    return BossPattern::Sweep;
-                }
-                if (enemy.attack % 8 == 6)
-                {
-                    return BossPattern::Quake;
-                }
-            }
+            if (phaseTwo && enemy.attack % 8 == 0) return BossPattern::TwinStrike;
+            if (phaseTwo && enemy.attack % 8 == 2) return BossPattern::Crossfire;
+            if (enemy.attack % 8 == 4) return BossPattern::Sweep;
+            if (enemy.attack % 8 == 6) return BossPattern::Quake;
             return BossPattern::Slam;
         }
-        return encounter != 3 && enemy.attack % 4 == 1 ? BossPattern::Volley : BossPattern::Shockwave;
+        return enemy.attack % 4 == 1 ? BossPattern::Volley : BossPattern::Shockwave;
     }
 
     inline bool BossEnraged(const Enemy& enemy, int encounter = 0)
@@ -422,7 +426,8 @@ namespace LevelOne
         {
             for (const auto& enemy : s.enemies)
             {
-                if (enemy.kind == Boss && enemy.health <= enemy.maxHealth * .5f)
+                if (enemy.kind == Boss && enemy.windup <= 0 && enemy.areaRecovery <= 0 &&
+                    BossEnraged(enemy, s.encounter))
                 {
                     weapon *= .25f;
                 }
@@ -493,7 +498,7 @@ namespace LevelOne
     {
         if (kind == Boss)
         {
-            const float base = s.encounter == 1 ? 288.f : 360.f;
+            const float base = s.encounter == 1 ? 360.f : 450.f;
             return std::min(9500.f, base * EnemyStrength(s));
         }
         const float base = kind == Runner ? 36.f : kind == Archer ? 60.f : 48.f;
@@ -1207,14 +1212,10 @@ namespace LevelOne
                     {
                         enemy.aim.x += input.x * 24;
                         enemy.aim.y += input.y * 24;
-                        if (s.phaseTwo && s.dominantTrait == 2 && !s.memories.empty())
+                        if (s.phaseTwo && s.dominantTrait == 2 && !s.memories.empty() &&
+                            IsBossAreaPattern(CurrentBossPattern(enemy, s.encounter, s.phaseTwo)))
                         {
                             enemy.aim = s.memories[(int)(s.elapsed / 4) % s.memories.size()];
-                            enemy.attack &= ~1;
-                        }
-                        if (enemy.health <= enemy.maxHealth * .5f && s.dominantTrait == 0)
-                        {
-                            enemy.attack |= 1;
                         }
                     }
                     enemy.windup =

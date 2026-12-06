@@ -251,20 +251,7 @@ namespace Art
 
     float FacingYaw(CharacterFacing facing)
     {
-        IsometricView::Point input = {0, 1};
-        if (facing == CharacterFacing::Back)
-        {
-            input = {0, -1};
-        }
-        if (facing == CharacterFacing::Left)
-        {
-            input = {-1, 0};
-        }
-        if (facing == CharacterFacing::Right)
-        {
-            input = {1, 0};
-        }
-        auto direction = IsometricView::GroundFromScreen(input);
+        const auto direction = IsometricView::GroundFromScreen(FacingDirection(facing));
         return (float)(std::atan2(direction.y, direction.x) + 1.5707963267948966);
     }
 

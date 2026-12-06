@@ -163,11 +163,12 @@ public:
             }
             else if (enemy.movementDirection.x != 0 || enemy.movementDirection.y != 0)
             {
+                const double walkPlaybackRate = level.encounter == 3 ? .75 : 1.0;
                 const double stride = bossAppearance->walkSpeed * bossAppearance->walkFrames / 30.0 *
                     imported.unitsPerMeter * bossScale;
                 imported.clip = "Walk";
                 imported.normalizedTime = true;
-                imported.seconds = std::fmod(enemy.walkDistance / stride, 1.0);
+                imported.seconds = std::fmod(enemy.walkDistance * walkPlaybackRate / stride, 1.0);
             }
         }
         else

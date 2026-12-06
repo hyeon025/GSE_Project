@@ -65,6 +65,8 @@ int g_MouseX = 0, g_MouseY = 0;
 bool g_Dialog = false, g_DeathConfirm = false, g_SaveBlocked = false, g_Focused = true;
 bool g_NpcEconomy = false;
 std::wstring g_NpcDialogue;
+int g_DivorceSpeaker = 0;
+std::function<void()> g_HoverTooltip;
 bool g_NpcTalkAwarded = false;
 double g_Autosave = 0;
 std::unique_ptr<World> g_PendingWorldSave;
@@ -759,6 +761,7 @@ void BeginHomeSleep(bool collapsed)
     if (!collapsed) g_World.player.roomPosition = PlayerHome(g_World).BedApproach();
     g_Dialog = g_DeathConfirm = false;
     g_NpcDialogue.clear();
+    g_DivorceSpeaker = 0;
     g_Panel = 0;
     g_InventoryDrag = -1;
     g_InventorySlot %= InventoryColumns;
@@ -767,10 +770,40 @@ void BeginHomeSleep(bool collapsed)
     g_Scene->playerMotion.Stop();
 }
 
+bool BeginSpouseDivorce(Npc& npc)
+{
+    if (Spouse(g_World) != &npc || npc.relationship >= 50) return false;
+    g_DivorceSpeaker = npc.id;
+    g_TargetKind = 2;
+    g_TargetIndex = npc.id - 1;
+    g_Dialog = true;
+    g_NpcTalkAwarded = false;
+    g_NpcDialogue = L"\uc6b0\ub9ac \uc0ac\uc774\uac00 \uc608\uc804 \uac19\uc9c0 \uc54a\uc544\uc694. \uc774\uc81c \uc774\ud63c\ud558\uace0 \uac01\uc790\uc758 \uae38\uc744 \uac00\uace0 \uc2f6\uc5b4\uc694.";
+    npc.motion.Update(g_World.player.p.x - npc.p.x, g_World.player.p.y - npc.p.y, 0, 0);
+    g_Buttons.clear();
+    std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+    return true;
+}
+
 void Act(int action)
 {
     if (g_SleepTimer > 0)
     {
+        return;
+    }
+    if (g_DivorceSpeaker)
+    {
+        if (action != Close && action != NpcDialogueContinue) return;
+        auto* spouse = Society::Find(g_World, g_DivorceSpeaker);
+        g_DivorceSpeaker = 0;
+        g_Dialog = false;
+        g_NpcDialogue.clear();
+        g_Buttons.clear();
+        if (spouse && Divorce(g_World, *spouse))
+        {
+            Notify(L"\uc774\ud63c\ud588\uc2b5\ub2c8\ub2e4.", true);
+            QueueWorldSave();
+        }
         return;
     }
     if (action == InventoryOpen)
@@ -1148,6 +1181,11 @@ void Act(int action)
         }
         if (action == Talk)
         {
+            if (BeginSpouseDivorce(n)) return;
+            if (Spouse(g_World) == &n)
+            {
+                n.motion.Update(p.p.x - n.p.x, p.p.y - n.p.y, 0, 0);
+            }
             const int previousAffinity = n.relationship;
             Story::Talk(g_World, n);
             g_NpcTalkAwarded = n.relationship > previousAffinity;
@@ -1685,7 +1723,9 @@ void DrawInventoryHotbar(float footerHeight)
     AddButton(x + InventoryColumns * step + 3, y + 15, 44, 28, L"Tab", InventoryOpen);
     if (hovered >= 0 && g_World.player.inventory[hovered])
     {
-        DrawInventoryTooltip(g_World.player.inventory[hovered], x + hovered * step + size * .5f, y - 7);
+        const int item = g_World.player.inventory[hovered];
+        const float center = x + hovered * step + size * .5f;
+        g_HoverTooltip = [=] { DrawInventoryTooltip(item, center, y - 7); };
     }
     else if (!g_Panel && !g_Dialog && g_SleepTimer <= 0 && HoldingBread() &&
              (InCombat() ? CanEatBread(g_World.player, CurrentLevel().health, LevelOne::MaxHealth(CurrentLevel())) :
@@ -1711,7 +1751,11 @@ void DrawInventory()
     {
         const float slotX = x + padding + slot % InventoryColumns * step;
         const float slotY = y + padding + slot / InventoryColumns * step;
-        DrawInventorySlot(slotX, slotY, slotSize, slot, true);
+        if (DrawInventorySlot(slotX, slotY, slotSize, slot, true) && g_InventoryDrag < 0)
+        {
+            const int item = g_World.player.inventory[slot];
+            if (item) g_HoverTooltip = [=] { DrawInventoryTooltip(item, slotX + slotSize * .5f, slotY - 7); };
+        }
     }
     if (g_InventoryDrag >= 0)
     {
@@ -1754,10 +1798,14 @@ void IconButton(float x, float y, int action, const std::wstring& label)
         Line(x + 20, y + 32, x + 10, y + 20, 1.5f, c);
         Line(x + 10, y + 20, x + 20, y + 8, 1.5f, c);
     }
-    if (hover)
+    if (hover && !g_Dialog && g_Panel != InventoryPanel)
     {
-        PaperPanel(x - 18, y - 32, 76, 26);
-        Text(x - 10, y - 27, label, g_Ink, 14);
+        g_HoverTooltip = [=]
+        {
+            const float left = std::max(8.f, std::min(UiWidth() - 84, x - 18));
+            PaperPanel(left, y - 32, 76, 26);
+            Text(PixelUi::ButtonLabelX(left, 76, label, 14), y - 27, label, g_Ink, 14);
+        };
     }
 }
 
@@ -2707,15 +2755,8 @@ void RenderUI()
     }
     AddButton(w - 292, h - 94, 124, 29, L"\uc9d5\uc870 \uc77d\uae30  Q", CastInnate, p.stamina >= 25);
     const int proficiency = g_Secondary < AbilityCount ? p.training[g_Secondary] : 0;
-    AddButton(
-        w - 158,
-        h - 94,
-        134,
-        29,
-        std::wstring(LearnedActionName(g_Secondary)) + L"  R",
-        CastAdjacent,
-        proficiency > 0 && p.stamina >= LearnedAbilityCost(proficiency)
-    );
+    AddButton(w - 158, h - 94, 134, 29, std::wstring(LearnedActionName(g_Secondary)) + L"  R",
+              CastAdjacent, proficiency > 0 && p.stamina >= LearnedAbilityCost(proficiency));
     const bool byHome = NearbyHomeAction() == EnterHome;
     if ((g_TargetKind >= 0 || byHome) && showGameHud)
     {
@@ -2888,6 +2929,7 @@ void Display()
     g_Scene->DrawOverlay(
         []
         {
+            g_HoverTooltip = {};
             if (g_World.player.indoors && g_Panel == WorldMapPanel)
             {
                 RenderUI();
@@ -2925,6 +2967,10 @@ void Display()
                          L"\ubc24 11\uc2dc. \ud53c\ub85c\ub85c \uc4f0\ub7ec\uc84c\uc2b5\ub2c8\ub2e4.", g_Ink, 18);
                 }
                 g_Buttons.clear();
+            }
+            else if (g_HoverTooltip)
+            {
+                g_HoverTooltip();
             }
         }
     );
@@ -2986,7 +3032,8 @@ void Update(float dt)
             if (!home.Walkable(position)) position = home.Door();
             const auto previous = position;
             const auto input = MovementInput();
-            const double speed = 86.0 * dt / std::max(1.0, std::hypot(input.x, input.y));
+            const double length = std::hypot(input.x, input.y);
+            const double speed = length > 0 ? 86.0 * dt / length : 0;
             const Vec nextX(position.x + input.x * speed, position.y);
             if (home.Walkable(nextX)) position.x = nextX.x;
             const Vec nextY(position.x, position.y + input.y * speed);
@@ -3111,21 +3158,35 @@ void Update(float dt)
     {
         if (inventoryOpen) Act(InventoryOpen);
         g_Dialog = g_DeathConfirm = false;
+        g_DivorceSpeaker = 0;
         g_Panel = 0;
         Notify(Story::DeathMessage(g_World));
     }
     if (g_Dialog && g_TargetKind == 2 &&
         (g_TargetIndex < 0 || g_TargetIndex >= (int)g_World.npcs.size() ||
          !g_World.npcs[g_TargetIndex].life.alive ||
-         ResidentIndoors(g_World, g_World.npcs[g_TargetIndex]) ||
+         (conversationNpc != g_World.player.spouseId && ResidentIndoors(g_World, g_World.npcs[g_TargetIndex])) ||
          (g_NpcDialogue.empty() && Distance(g_World.npcs[g_TargetIndex].p, g_World.player.p) > 90)))
     {
         g_Dialog = false;
         g_NpcDialogue.clear();
+        g_DivorceSpeaker = 0;
+    }
+    if (!g_Panel && !g_DeathConfirm && !g_DivorceSpeaker)
+    {
+        if (auto* spouse = Society::Find(g_World, g_World.player.spouseId))
+        {
+            if (!ResidentIndoors(g_World, *spouse) &&
+                Distance(spouse->p, g_World.player.p) <= SpouseSettleDistance + 12 &&
+                (!g_Dialog || conversationNpc == spouse->id))
+            {
+                BeginSpouseDivorce(*spouse);
+            }
+        }
     }
     if (g_Dialog || g_Panel)
     {
-        Society::KeepSpouseNearby(g_World);
+        if (!g_Dialog) Society::KeepSpouseNearby(g_World);
         g_Scene->playerMotion.Stop();
         return;
     }

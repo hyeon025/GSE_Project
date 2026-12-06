@@ -63,10 +63,8 @@ namespace CharacterMesh
         public:
             explicit Builder(CharacterFacing facing)
             {
-                float angle = facing == CharacterFacing::Back    ? 3.14159265f
-                              : facing == CharacterFacing::Left  ? -1.57079633f
-                              : facing == CharacterFacing::Right ? 1.57079633f
-                                                                 : 0;
+                const auto direction = FacingDirection(facing);
+                const float angle = (float)std::atan2(direction.x, direction.y);
                 c = std::cos(angle);
                 s = std::sin(angle);
                 triangles.reserve(1400);

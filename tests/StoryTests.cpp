@@ -378,7 +378,7 @@ void CheckBossPhaseTwo()
     boss.attack = 2;
     boss.p = {};
     assert(CurrentBossPattern(boss, 0, true) == BossPattern::Crossfire);
-    assert(CurrentBossPattern(boss, 3, true) == BossPattern::Slam);
+    assert(CurrentBossPattern(boss, 3, true) == BossPattern::Crossfire);
     assert(BossAreaHits(boss, BossPattern::Crossfire, {100, 0}));
     assert(BossAreaHits(boss, BossPattern::Crossfire, {0, -100}));
     assert(!BossAreaHits(boss, BossPattern::Crossfire, {100, 100}));
@@ -407,6 +407,17 @@ void CheckBossRanks()
     float previousRange = 0;
     for (int encounter : {1, 2, 3})
     {
+        std::set<BossPattern> normal;
+        std::set<BossPattern> enraged;
+        for (int i = 0; i < 8; ++i)
+        {
+            boss.attack = i;
+            normal.insert(CurrentBossPattern(boss, encounter));
+            enraged.insert(CurrentBossPattern(boss, encounter, true));
+        }
+        assert(normal.size() == (encounter == 1 ? 6 : 7));
+        assert(enraged.size() == (encounter == 3 ? 7 : 6));
+        boss.attack = 0;
         Session arena;
         arena.encounter = encounter;
         arena.p = boss.aim;

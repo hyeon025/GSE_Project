@@ -6,18 +6,18 @@ void CheckDirections()
 {
     CharacterMotion motion;
     motion.Update(1, 1, 1, 1);
-    assert(motion.facing == CharacterFacing::Back && motion.moving);
+    assert(motion.facing == CharacterFacing::BackRight && motion.moving);
     motion.Update(-1, 1, -1, 1);
     assert(motion.facing == CharacterFacing::Left);
     motion.Update(-1, -1, -1, -1);
-    assert(motion.facing == CharacterFacing::Front);
+    assert(motion.facing == CharacterFacing::FrontLeft);
     motion.Update(1, -1, 1, -1);
     assert(motion.facing == CharacterFacing::Right);
     motion.Update(0, 0, 0, 0);
     assert(motion.facing == CharacterFacing::Right && !motion.moving);
     assert(motion.Pose() == CharacterMotion::IdlePose);
     motion.Update(1, 1, 0, 0);
-    assert(motion.facing == CharacterFacing::Back && !motion.moving);
+    assert(motion.facing == CharacterFacing::BackRight && !motion.moving);
     motion.Update(1, -1, -1, 1);
     assert(motion.facing == CharacterFacing::Left); // Collision sliding follows actual displacement.
     for (int i = 0; i < 200; ++i)
@@ -26,15 +26,20 @@ void CheckDirections()
         assert(motion.Pose() < 8 && motion.phase >= 0 && motion.phase < 6.283185307179586);
     }
     motion.Stop();
-    assert(motion.Pose() == CharacterMotion::IdlePose && motion.facing == CharacterFacing::Back);
-    const IsometricView::Point inputs[] = {{0, 1}, {0, -1}, {-1, 0}, {1, 0}};
+    assert(motion.Pose() == CharacterMotion::IdlePose && motion.facing == CharacterFacing::BackRight);
+    const IsometricView::Point inputs[] = {
+        {0, 1}, {0, -1}, {-1, 0}, {1, 0}, {-1, 1}, {1, 1}, {-1, -1}, {1, -1}
+    };
     const CharacterFacing expected[] =
-        {CharacterFacing::Front, CharacterFacing::Back, CharacterFacing::Left, CharacterFacing::Right};
-    for (int i = 0; i < 4; ++i)
+        {CharacterFacing::Front, CharacterFacing::Back, CharacterFacing::Left, CharacterFacing::Right,
+         CharacterFacing::FrontLeft, CharacterFacing::FrontRight, CharacterFacing::BackLeft, CharacterFacing::BackRight};
+    for (int i = 0; i < 8; ++i)
     {
         auto movement = IsometricView::GroundFromScreen(inputs[i]);
         motion.Update(movement.x, movement.y, movement.x, movement.y);
         assert(motion.facing == expected[i]);
+        motion.Update(movement.x, movement.y, movement.x, movement.y, true);
+        assert(motion.facing == expected[i] && motion.sprinting);
         motion.Update(movement.x, movement.y, 0, 0);
         assert(motion.facing == expected[i] && !motion.moving);
     }
@@ -43,7 +48,7 @@ void CheckDirections()
 void CheckCachedPoses()
 {
     std::set<std::uint64_t> keys;
-    for (unsigned facing = 0; facing < 4; ++facing)
+    for (unsigned facing = 0; facing < 8; ++facing)
     {
         for (unsigned pose = 0; pose <= CharacterMotion::IdlePose; ++pose)
         {
