@@ -1,0 +1,27 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1672" height="941" viewBox="0 0 1672 941">
+  <image id="background" xlink:href="background.png" x="0" y="0" width="1672" height="941">
+    <title>새벽의 마을</title>
+  </image>
+  <image id="title" xlink:href="title.png" x="91" y="182" width="590" height="120">
+    <title>잔향의 시대</title>
+  </image>
+  <image id="intro" xlink:href="intro.png" x="102" y="322" width="770" height="30">
+    <title>당신이 죽을 때마다, 당신의 흔적을 이어받은 누군가가 태어난다</title>
+  </image>
+  <image id="menu_start" xlink:href="menu_start.png" x="138" y="418" width="179" height="47">
+    <title>시작하기</title>
+  </image>
+  <image id="menu_continue" xlink:href="menu_continue.png" x="140" y="501" width="177" height="48">
+    <title>이어하기</title>
+  </image>
+  <image id="menu_settings" xlink:href="menu_settings.png" x="139" y="582" width="87" height="47">
+    <title>설정</title>
+  </image>
+  <image id="menu_exit" xlink:href="menu_exit.png" x="138" y="665" width="93" height="44">
+    <title>종료</title>
+  </image>
+  <image id="selection" xlink:href="selection.png" x="105" y="420" width="8" height="45">
+    <title>선택 표시</title>
+  </image>
+</svg>

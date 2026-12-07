@@ -138,7 +138,8 @@ namespace Wildlife
                 }
                 else if(!resident && a.cooldown<=0 && w.wildlifePlayerCooldown<=0)
                 {
-                    w.player.health=std::max(0.f,w.player.health-PlayerDamage(a.species));
+                    const float damage = PlayerDamage(a.species) * Game::EquipmentDamageTakenMultiplier(w.player);
+                    w.player.health = std::max(0.f, w.player.health - damage);
                     GameAudio::Emit(GameAudio::Cue::PlayerHurt, w.player.p.x, w.player.p.y);
                     a.cooldown=1.8;w.wildlifePlayerCooldown=1;
                     if(w.player.health<=0)Game::Die(w,Story::VillageRaid);
@@ -180,7 +181,9 @@ namespace Wildlife
             if(a.health>0 && d<best && NpcNavigation::Clear(w.player.p,a.actor.p)) {best=d;nearest=&a;}
         }
         if(!nearest)return false;
-        nearest->health=std::max(0.f,nearest->health-LevelOne::Damage(w.levelOne));nearest->chasing=nearest->species<3;
+        const float damage = LevelOne::BaseDamage(w.levelOne) * Game::EquipmentDamageMultiplier(w.player);
+        nearest->health = std::max(0.f, nearest->health - damage);
+        nearest->chasing = nearest->species < 3;
         GameAudio::Emit(GameAudio::Cue::Attack, w.player.p.x, w.player.p.y);
         GameAudio::Emit(GameAudio::Cue::MonsterHit, nearest->actor.p.x, nearest->actor.p.y);
         nearest->hitFlash=Society::HitFlashDuration;

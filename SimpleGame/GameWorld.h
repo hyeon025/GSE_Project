@@ -153,7 +153,45 @@ namespace Game
 
     constexpr int InventoryColumns = 4, InventoryRows = 3;
     constexpr int InventoryCapacity = InventoryColumns * InventoryRows;
-    constexpr int BreadItem = 1, InventoryItemCount = 4;
+    constexpr int BreadItem = 1;
+    constexpr int FirstEquipmentItem = 5, EquipmentItemCount = 15;
+    constexpr int LegacyEquipmentItemCount = 4;
+    constexpr int InventoryItemCount = FirstEquipmentItem + EquipmentItemCount - 1;
+    constexpr int BagEquipmentCapacity = InventoryCapacity - (FirstEquipmentItem - BreadItem);
+
+    enum class EquipmentSlot { Weapon, Helmet, Armor, Legs, Boots, Count };
+    constexpr int EquipmentSlotCount = 5;
+    static_assert(EquipmentSlotCount == static_cast<int>(EquipmentSlot::Count), "Equipment slot count must match enum");
+
+    struct Equipment
+    {
+        int price;
+        int bonusPercent;
+        EquipmentSlot slot;
+        const wchar_t* name;
+    };
+
+    inline const Equipment* EquipmentOffer(int item)
+    {
+        static constexpr Equipment offers[EquipmentItemCount] = {
+            {12, 12, EquipmentSlot::Weapon, L"\uc0ac\ub0e5 \ud65c"},
+            {28, 25, EquipmentSlot::Weapon, L"\uac15\ucca0 \uc11d\uad81"},
+            {16, 8, EquipmentSlot::Armor, L"\uac00\uc8fd \uac11\uc637"},
+            {32, 13, EquipmentSlot::Armor, L"\ucca0 \uac11\uc637"},
+            {10, 3, EquipmentSlot::Helmet, L"\uac00\uc8fd \ud22c\uad6c"},
+            {20, 5, EquipmentSlot::Helmet, L"\ucca0 \ud22c\uad6c"},
+            {35, 7, EquipmentSlot::Helmet, L"\uac15\ucca0 \ud22c\uad6c"},
+            {10, 2, EquipmentSlot::Legs, L"\ucc9c \ubc14\uc9c0"},
+            {18, 4, EquipmentSlot::Legs, L"\uac00\uc8fd \ubc14\uc9c0"},
+            {30, 6, EquipmentSlot::Legs, L"\uac15\ucca0 \uac01\ubc18"},
+            {10, 2, EquipmentSlot::Boots, L"\ucc9c \uc7a5\ud654"},
+            {16, 4, EquipmentSlot::Boots, L"\uac00\uc8fd \uc7a5\ud654"},
+            {26, 5, EquipmentSlot::Boots, L"\uac15\ucca0 \uc7a5\ud654"},
+            {48, 30, EquipmentSlot::Weapon, L"\uac15\ucca0 \uc7a5\uad81"},
+            {52, 16, EquipmentSlot::Armor, L"\uac15\ucca0 \uac11\uc637"},
+        };
+        return item >= FirstEquipmentItem && item <= InventoryItemCount ? &offers[item - FirstEquipmentItem] : nullptr;
+    }
 
     struct Player
     {
@@ -166,16 +204,55 @@ namespace Game
         bool indoors = false;
         Vec roomPosition;
         std::array<int, InventoryCapacity> inventory = {};
+        std::array<bool, EquipmentItemCount> ownedEquipment = {};
+        std::array<int, EquipmentSlotCount> equipped = {};
         Ability ability = Fate;
         std::array<int, AbilityCount> training = {};
         std::array<int, 7> echo = {};
         double exploration = 0;
     };
 
+    inline bool OwnsEquipment(const Player& player, int item)
+    {
+        return EquipmentOffer(item) && player.ownedEquipment[item - FirstEquipmentItem];
+    }
+
+    inline int EquippedItem(const Player& player, EquipmentSlot slot)
+    {
+        const int index = static_cast<int>(slot);
+        if (index < 0 || index >= EquipmentSlotCount)
+        {
+            return 0;
+        }
+        const int item = player.equipped[index];
+        return OwnsEquipment(player, item) && EquipmentOffer(item)->slot == slot ? item : 0;
+    }
+
+    inline float EquipmentDamageMultiplier(const Player& player)
+    {
+        const auto* offer = EquipmentOffer(EquippedItem(player, EquipmentSlot::Weapon));
+        return offer ? 1.f + offer->bonusPercent / 100.f : 1.f;
+    }
+
+    inline float EquipmentDamageTakenMultiplier(const Player& player)
+    {
+        int defense = 0;
+        for (int i = 1; i < EquipmentSlotCount; ++i)
+        {
+            const auto* offer = EquipmentOffer(EquippedItem(player, static_cast<EquipmentSlot>(i)));
+            if (offer) defense += offer->bonusPercent;
+        }
+        return 1.f - std::min(defense, 34) / 100.f;
+    }
+
     inline int InventoryQuantity(const Player& player, int item)
     {
         static const int Player::* quantities[] = {&Player::bread, &Player::herbs, &Player::wood, &Player::fragments};
-        return item >= 1 && item <= InventoryItemCount ? player.*quantities[item - 1] : 0;
+        if (item >= BreadItem && item < FirstEquipmentItem)
+        {
+            return player.*quantities[item - BreadItem];
+        }
+        return OwnsEquipment(player, item) && EquippedItem(player, EquipmentOffer(item)->slot) != item;
     }
 
     inline std::array<int, InventoryCapacity> InventoryLayout(const Player& player)
@@ -202,6 +279,26 @@ namespace Game
             }
         }
         return slots;
+    }
+
+    inline int BagEquipmentCount(const Player& player)
+    {
+        int count = 0;
+        for (int item = FirstEquipmentItem; item <= InventoryItemCount; ++item)
+        {
+            count += InventoryQuantity(player, item);
+        }
+        return count;
+    }
+
+    inline bool CanAddEquipment(const Player& player, int item)
+    {
+        if (!EquipmentOffer(item) || OwnsEquipment(player, item) || BagEquipmentCount(player) >= BagEquipmentCapacity)
+        {
+            return false;
+        }
+        const auto slots = InventoryLayout(player);
+        return std::find(slots.begin(), slots.end(), 0) != slots.end();
     }
 
     // Keep the calendar tied to the elapsed time already stored in world saves.
@@ -299,6 +396,50 @@ namespace Game
             dirty = true;
         }
     };
+
+    inline bool MoveBagEquipment(World& w, int bagIndex, EquipmentSlot slot)
+    {
+        if (bagIndex < 0 || bagIndex >= InventoryCapacity)
+        {
+            return false;
+        }
+        auto& player = w.player;
+        auto slots = InventoryLayout(player);
+        const auto* offer = EquipmentOffer(slots[bagIndex]);
+        if (!offer || offer->slot != slot)
+        {
+            return false;
+        }
+        int& equipped = player.equipped[static_cast<int>(slot)];
+        std::swap(equipped, slots[bagIndex]);
+        player.inventory = slots;
+        w.dirty = true;
+        return true;
+    }
+
+    inline bool MoveEquippedToBag(World& w, EquipmentSlot slot, int bagIndex)
+    {
+        auto& player = w.player;
+        const int item = EquippedItem(player, slot);
+        if (!item || bagIndex < 0 || bagIndex >= InventoryCapacity)
+        {
+            return false;
+        }
+        auto slots = InventoryLayout(player);
+        if (slots[bagIndex])
+        {
+            return MoveBagEquipment(w, bagIndex, slot);
+        }
+        if (BagEquipmentCount(player) >= BagEquipmentCapacity)
+        {
+            return false;
+        }
+        slots[bagIndex] = item;
+        player.equipped[static_cast<int>(slot)] = 0;
+        player.inventory = slots;
+        w.dirty = true;
+        return true;
+    }
 
     inline const Npc* Spouse(const World& world)
     {
@@ -498,6 +639,28 @@ namespace Game
         static const Vec offsets[] = {Vec(-145, 70), Vec(145, 65), Vec(65, -145)};
         Vec p = VillageCenter(village);
         return Vec(p.x + offsets[building].x, p.y + offsets[building].y);
+    }
+
+    inline Vec VillageShopEntrance(int village)
+    {
+        Vec p = VillageBuilding(village, 2);
+        return Vec(p.x, p.y - 38);
+    }
+
+    inline int NearbyVillageShop(const World& w)
+    {
+        if (w.player.indoors)
+        {
+            return -1;
+        }
+        for (int village = 0; village < Society::VillageCount; ++village)
+        {
+            if (Distance(w.player.p, VillageShopEntrance(village)) <= 48)
+            {
+                return village;
+            }
+        }
+        return -1;
     }
 
     inline double SegmentDistance(Vec p, Vec a, Vec b)
@@ -1076,7 +1239,7 @@ namespace Game
             return false;
         }
         const Player& p = w.player;
-        f << std::setprecision(17) << "GSE_WORLD 11\n" << w.time << ' ' << w.deaths << '\n';
+        f << std::setprecision(17) << "GSE_WORLD 13\n" << w.time << ' ' << w.deaths << '\n';
         f << p.p.x << ' ' << p.p.y << ' ' << p.checkpoint.x << ' ' << p.checkpoint.y << ' ' << p.health << ' '
           << p.stamina << ' ' << p.bread << ' ' << p.herbs << ' ' << p.wood << ' ' << p.fragments << ' '
           << (int)p.ability << ' ' << p.exploration << '\n';
@@ -1139,6 +1302,10 @@ namespace Game
         const auto* spouse = Spouse(w);
         f << "MARRIAGE 1 " << (spouse ? spouse->id : 0) << '\n';
         f << "HOME 1 " << p.indoors << ' ' << p.roomPosition.x << ' ' << p.roomPosition.y << '\n';
+        f << "EQUIPMENT 2";
+        for (bool owned : p.ownedEquipment) f << ' ' << owned;
+        for (int item : p.equipped) f << ' ' << item;
+        f << '\n';
         f.flush();
         bool ok = f.good();
         f.close();
@@ -1154,6 +1321,54 @@ namespace Game
     inline bool FinitePosition(Vec p)
     {
         return std::isfinite(p.x) && std::isfinite(p.y) && std::abs(p.x) < 1e10 && std::abs(p.y) < 1e10;
+    }
+
+    inline bool ReadEquipment(std::istream& in, Player& player, int worldVersion)
+    {
+        const bool legacy = worldVersion == 12;
+        std::string section;
+        int sectionVersion = 0;
+        if (!(in >> section >> sectionVersion) || section != "EQUIPMENT" || sectionVersion != (legacy ? 1 : 2))
+        {
+            return false;
+        }
+        const int itemCount = legacy ? LegacyEquipmentItemCount : EquipmentItemCount;
+        for (int i = 0; i < itemCount; ++i)
+        {
+            int flag = 0;
+            if (!(in >> flag) || (flag != 0 && flag != 1)) return false;
+            player.ownedEquipment[i] = flag == 1;
+        }
+        if (legacy)
+        {
+            // Version 12 stored equipped items in the bag along with other owned gear.
+            if (player.inventory != InventoryLayout(player) ||
+                !(in >> player.equipped[static_cast<int>(EquipmentSlot::Weapon)]
+                     >> player.equipped[static_cast<int>(EquipmentSlot::Armor)]))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            for (int& item : player.equipped)
+            {
+                if (!(in >> item)) return false;
+            }
+        }
+        for (int i = 0; i < EquipmentSlotCount; ++i)
+        {
+            if (player.equipped[i] != EquippedItem(player, static_cast<EquipmentSlot>(i)))
+            {
+                return false;
+            }
+        }
+        if (!legacy && (BagEquipmentCount(player) > BagEquipmentCapacity || player.inventory != InventoryLayout(player)))
+        {
+            return false;
+        }
+        in >> std::ws;
+        return in.eof() && !in.bad();
     }
 
     inline bool Load(World& w, bool& damaged, const std::wstring& sourcePath = L"")
@@ -1175,7 +1390,7 @@ namespace Game
         Player& p = result.player;
         std::string magic;
         int version = 0, ability = 0;
-        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 11)
+        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 13)
         {
             return false;
         }
@@ -1387,9 +1602,11 @@ namespace Game
         {
             int layoutVersion = 0;
             if (!(f >> layoutVersion) || layoutVersion != 1) return false;
+            const int maxItem = version >= 13 ? InventoryItemCount :
+                FirstEquipmentItem + (version == 12 ? LegacyEquipmentItemCount : 0) - 1;
             for (int& item : p.inventory)
             {
-                if (!(f >> item) || item < 0 || item > InventoryItemCount) return false;
+                if (!(f >> item) || item < 0 || item > maxItem) return false;
             }
             if ((f >> section) && section == "MARRIAGE")
             {
@@ -1415,9 +1632,13 @@ namespace Game
                         p.p = PlayerHouseEntrance();
                     }
                 }
+                else if (version >= 12) return false;
             }
+            else if (version >= 12) return false;
         }
-        p.inventory = InventoryLayout(p);
+        else if (version >= 12) return false;
+        if (version >= 12 && !ReadEquipment(f, p, version)) return false;
+        if (version < 13) p.inventory = InventoryLayout(p);
         // Older saves preserve the actual relationship; derived training trust must agree with it.
         for (auto& n : result.npcs) n.trust = std::min(3, std::max(0, n.relationship / 25));
         w = result;

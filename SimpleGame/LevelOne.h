@@ -399,6 +399,8 @@ namespace LevelOne
         std::vector<Point> memories;
         std::int64_t nextActorId = 0;
         std::uint64_t generation = 0;
+        float equipmentDamageMultiplier = 1.f;
+        float equipmentDamageTakenMultiplier = 1.f;
     };
 
     inline Point EnemyFacing(const Session& s, const Enemy& enemy)
@@ -419,7 +421,7 @@ namespace LevelOne
         return 100.0f + (s.level - 1) * 12;
     }
 
-    inline float Damage(const Session& s)
+    inline float BaseDamage(const Session& s)
     {
         float weapon = (float)s.weapon;
         if (s.encounter == 3 && s.dominantTrait == 5)
@@ -435,6 +437,11 @@ namespace LevelOne
         }
         float insight = s.encounter == 3 && s.phaseTwo && s.dominantTrait == 3 ? 1.25f : 1.f;
         return (12.0f + (s.level - 1) * 3 + weapon * 4) * (1 + s.allies * .05f) * insight;
+    }
+
+    inline float Damage(const Session& s)
+    {
+        return BaseDamage(s) * s.equipmentDamageMultiplier;
     }
 
     inline const wchar_t* AreaName(const Session& s)
@@ -814,7 +821,8 @@ namespace LevelOne
         {
             return;
         }
-        s.health = std::max(0.0f, s.health - damage);
+        // The raid timer uses a silent, forced defeat that bypasses armor.
+        s.health = std::max(0.0f, s.health - damage * (audible ? s.equipmentDamageTakenMultiplier : 1.f));
         if (audible)
         {
             GameAudio::Emit(GameAudio::Cue::PlayerHurt, s.p.x, s.p.y, GameAudio::Space::Encounter);

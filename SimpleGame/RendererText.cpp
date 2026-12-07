@@ -1,10 +1,74 @@
 #include "stdafx.h"
 #define NOMINMAX
 #include <Windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 #include <algorithm>
 #include <cstring>
 #include <iostream>
 #include "Renderer.h"
+
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "ole32.lib")
+
+GLuint Renderer::LoadImage(const std::wstring& path)
+{
+    using Microsoft::WRL::ComPtr;
+    struct Apartment
+    {
+        HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        ~Apartment()
+        {
+            if (SUCCEEDED(result)) CoUninitialize();
+        }
+    } apartment;
+    if (FAILED(apartment.result) && apartment.result != RPC_E_CHANGED_MODE)
+    {
+        return 0;
+    }
+
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> rgba;
+    UINT width = 0, height = 0;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                               IID_PPV_ARGS(factory.GetAddressOf()))) ||
+        FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                  WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) ||
+        FAILED(decoder->GetFrame(0, frame.GetAddressOf())) ||
+        FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0 ||
+        width > (UINT)m_MaxTextureSize || height > (UINT)m_MaxTextureSize ||
+        (uint64_t)width * height * 4 > MAXUINT ||
+        FAILED(factory->CreateFormatConverter(rgba.GetAddressOf())) ||
+        FAILED(rgba->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
+                                nullptr, 0, WICBitmapPaletteTypeCustom)))
+    {
+        return 0;
+    }
+
+    std::vector<BYTE> pixels((size_t)width * height * 4);
+    if (FAILED(rgba->CopyPixels(nullptr, width * 4, (UINT)pixels.size(), pixels.data())))
+    {
+        return 0;
+    }
+
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    if (!texture)
+    {
+        return 0;
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return texture;
+}
 
 void Renderer::ReleaseText()
 {
@@ -233,6 +297,20 @@ void Renderer::Text(float x, float y, const std::wstring& text, Color color, int
         found = m_Text.insert(std::make_pair(key, t)).first;
     }
     const auto& t = found->second;
+    TexturedQuad(t.id, x, y, (float)t.width, (float)t.height, color, t.u, t.v, t.du, t.dv);
+}
+
+void Renderer::Image(GLuint texture, float x, float y, float width, float height)
+{
+    if (texture)
+    {
+        TexturedQuad(texture, x, y, width, height, Color(1, 1, 1), 0, 0, 1, 1);
+    }
+}
+
+void Renderer::TexturedQuad(GLuint texture, float x, float y, float width, float height,
+                            Color tint, float u, float v, float du, float dv)
+{
     const auto& mesh = GetMesh(
         MeshKind::UnitQuad,
         0,
@@ -242,15 +320,15 @@ void Renderer::Text(float x, float y, const std::wstring& text, Color color, int
         }
     );
     Instance instance;
-    instance.matrix[0] = (float)t.width;
-    instance.matrix[3] = (float)t.height;
+    instance.matrix[0] = width;
+    instance.matrix[3] = height;
     instance.placement[0] = x;
     instance.placement[1] = y;
-    instance.colors[0] = color;
+    instance.colors[0] = tint;
     instance.options[0] = 2;
-    instance.uv[0] = t.u;
-    instance.uv[1] = t.v;
-    instance.uv[2] = t.du;
-    instance.uv[3] = t.dv;
-    QueueInstance(mesh, instance, t.id);
+    instance.uv[0] = u;
+    instance.uv[1] = v;
+    instance.uv[2] = du;
+    instance.uv[3] = dv;
+    QueueInstance(mesh, instance, texture);
 }

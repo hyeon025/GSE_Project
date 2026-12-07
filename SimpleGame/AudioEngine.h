@@ -33,6 +33,9 @@ namespace GameAudio
         void Update(float dt, const Context& context);
         void Play(Cue cue, double x, double y);
         void ToggleMute();
+        bool IsMuted() const;
+        void SetVolumePercent(int percent);
+        int VolumePercent() const;
 
     private:
         struct Impl;

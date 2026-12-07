@@ -20,7 +20,10 @@ namespace WorldCombat
         double length=std::max(.001,std::hypot(delta.x,delta.y));
         LevelOne::Projectile shot;
         shot.p={w.player.p.x,w.player.p.y};shot.direction={delta.x/length,delta.y/length};
-        shot.remaining=Range(w);shot.damage=LevelOne::Damage(w.levelOne)+bonusDamage;shot.speed=430;shot.hostile=false;
+        shot.remaining = Range(w);
+        shot.damage = LevelOne::BaseDamage(w.levelOne) * Game::EquipmentDamageMultiplier(w.player) + bonusDamage;
+        shot.speed = 430;
+        shot.hostile = false;
         w.worldShots.push_back(shot);w.worldShotTimer=LevelOne::Cooldown(w.levelOne);
         GameAudio::Emit(GameAudio::Cue::Attack, w.player.p.x, w.player.p.y);
         w.worldAttackAnimation=LevelOne::ShotAnimationDuration;w.worldAttackAim=delta;

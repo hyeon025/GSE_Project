@@ -94,6 +94,7 @@ public:
 
     void BeginWorld();
     void EndWorld(Color daylight = Color(1.f, 1.f, 1.f));
+    void BeginInterface();
 
     const PostProcessingSettings& GetPostProcessing() const
     {
@@ -131,6 +132,8 @@ public:
     void Ellipse(float x, float y, float rx, float ry, Color center, Color edge);
     void Line(float ax, float ay, float bx, float by, float width, Color color);
     void Text(float x, float y, const std::wstring& text, Color color, int size = 16);
+    GLuint LoadImage(const std::wstring& path);
+    void Image(GLuint texture, float x, float y, float width, float height);
     void Terrain(float cameraX, float cameraY, float zoom, bool farming = false, float seed = 0);
     void SetTerrainProfile(float cameraX, float cameraY, float zoom, bool combat, float seed);
     void DrawSolidRect(float x, float y, float z, float size, float r, float g, float b, float a);
@@ -193,6 +196,8 @@ private:
     void ReleaseText();
     void ReleaseTextResources();
     bool UploadText(TextTexture& text, const void* pixels);
+    void TexturedQuad(GLuint texture, float x, float y, float width, float height,
+                      Color tint, float u, float v, float du, float dv);
 
     struct RenderTarget
     {

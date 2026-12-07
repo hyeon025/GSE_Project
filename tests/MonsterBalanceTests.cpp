@@ -118,10 +118,33 @@ namespace
         assert(Game::Save(old,L"x64/balance/legacy-source.txt"));
         std::ifstream input("x64/balance/legacy-source.txt");
         std::string text((std::istreambuf_iterator<char>(input)),{});
-        assert(text.find("GSE_WORLD 11\n")==0);
+        assert(text.find("GSE_WORLD 13\n")==0);
+        const auto equipment = text.find("\nEQUIPMENT ");
+        assert(equipment != std::string::npos);
+        text.erase(equipment + 1);
+        auto legacy12 = text;
+        legacy12.replace(0, legacy12.find('\n'), "GSE_WORLD 12");
+        const auto inventory = legacy12.find("INVENTORY 1");
+        assert(inventory != std::string::npos);
+        legacy12.replace(inventory, legacy12.find('\n', inventory) - inventory, "INVENTORY 1 1 2 5 7 0 0 0 0 0 0 0 0");
+        { std::ofstream output("x64/balance/legacy12.txt"); output << legacy12 << "EQUIPMENT 1 1 0 1 0 5 7\n"; }
+        Game::World previous;
+        bool damaged = false;
+        assert(Game::Load(previous, damaged, L"x64/balance/legacy12.txt") && !damaged);
+        assert(Game::EquippedItem(previous.player, Game::EquipmentSlot::Armor) == 7);
+        assert(Game::EquippedItem(previous.player, Game::EquipmentSlot::Weapon) == 5);
+        assert(previous.player.inventory[2] == 0 && previous.player.inventory[3] == 0);
+
+        text.replace(0, text.find('\n'), "GSE_WORLD 11");
+        { std::ofstream output("x64/balance/legacy11.txt"); output << text; }
+        assert(Game::Load(previous, damaged, L"x64/balance/legacy11.txt") && !damaged);
+        assert(previous.player.inventory == Game::InventoryLayout(old.player));
+        assert(Game::EquippedItem(previous.player, Game::EquipmentSlot::Armor) == 0);
+        assert(Game::EquippedItem(previous.player, Game::EquipmentSlot::Weapon) == 0);
+
         text.replace(0,text.find('\n'),"GSE_WORLD 9");
         {std::ofstream output("x64/balance/legacy9.txt");output<<text;}
-        Game::World migrated;bool damaged=false;
+        Game::World migrated;
         assert(Game::Load(migrated,damaged,L"x64/balance/legacy9.txt") && !damaged);
         assert(migrated.player.training[Game::Matter] == Game::RelatedTrainingGain);
         assert(migrated.levelOne.enemies[0].maxHealth>40);
@@ -135,18 +158,121 @@ namespace
         migrated.player.training[Game::Life] = 43;
         for(int reload=0;reload<3;++reload)
         {
-            assert(Game::Save(migrated,L"x64/balance/current11.txt"));
-            assert(Game::Load(migrated,damaged,L"x64/balance/current11.txt") && !damaged);
+            assert(Game::Save(migrated,L"x64/balance/current13.txt"));
+            assert(Game::Load(migrated,damaged,L"x64/balance/current13.txt") && !damaged);
             assert(migrated.player.training[Game::Matter] == Game::RelatedTrainingGain &&
                    migrated.player.training[Game::Life] == 43);
             assert(migrated.levelOne.enemies[0].health==health && migrated.levelOne.enemies[0].maxHealth==maximum);
         }
     }
+
+    void CheckEquipment()
+    {
+        using Game::EquipmentSlot;
+        Game::World world;
+        Society::Initialize(world);
+        world.player.p = Game::VillageCenter(0);
+        const auto merchant = std::find_if(world.npcs.begin(), world.npcs.end(), [](const Game::Npc& npc)
+        {
+            return npc.life.job == Society::Merchant && npc.life.village == 0;
+        });
+        assert(merchant != world.npcs.end());
+        merchant->p = world.player.p;
+        const int merchantSilver = merchant->life.gold;
+        const auto stock = Society::MerchantEquipment(*merchant);
+        auto sorted = stock;
+        std::sort(sorted.begin(), sorted.end());
+        assert(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
+        for (int item : stock) assert(Society::MerchantEquipmentPrice(item) < Game::EquipmentOffer(item)->price);
+        auto otherMerchant = *merchant;
+        ++otherMerchant.id;
+        assert(stock != Society::MerchantEquipment(otherMerchant));
+        world.society.gold = 200;
+        const int discounted = stock.front();
+        const int paid = Society::MerchantEquipmentPrice(discounted);
+        assert(Society::PlayerBuyEquipment(world, *merchant, discounted));
+        assert(!Society::PlayerBuyEquipment(world, *merchant, discounted));
+        assert(world.society.gold == 200 - paid && merchant->life.gold == merchantSilver + paid);
+        int unlisted = Game::FirstEquipmentItem;
+        while (std::find(stock.begin(), stock.end(), unlisted) != stock.end()) ++unlisted;
+        assert(!Society::PlayerBuyEquipment(world, *merchant, unlisted));
+        assert(!Society::PlayerBuyMarketEquipment(world, 0, unlisted));
+        world.player.p = Game::VillageShopEntrance(0);
+        assert(Game::Walkable(world.player.p));
+        const int gear[] = {5, 9, 7, 12, 15};
+        const auto bagIndex = [](const Game::Player& player, int item)
+        {
+            return (int)(std::find(player.inventory.begin(), player.inventory.end(), item) - player.inventory.begin());
+        };
+        int spent = paid;
+        for (int i = 0; i < Game::EquipmentSlotCount; ++i)
+        {
+            const int item = gear[i];
+            if (!Game::OwnsEquipment(world.player, item))
+            {
+                assert(Society::PlayerBuyMarketEquipment(world, 0, item));
+                spent += Game::EquipmentOffer(item)->price;
+            }
+            assert(!Game::MoveBagEquipment(world, bagIndex(world.player, item), (EquipmentSlot)((i + 1) % 5)));
+            assert(Game::MoveBagEquipment(world, bagIndex(world.player, item), (EquipmentSlot)i));
+            assert(bagIndex(world.player, item) == Game::InventoryCapacity);
+        }
+        assert(world.society.gold == 200 - spent);
+        assert(Near(Game::EquipmentDamageMultiplier(world.player), 1.12f));
+        assert(Near(Game::EquipmentDamageTakenMultiplier(world.player), .85f));
+        if (!Game::OwnsEquipment(world.player, 6))
+        {
+            assert(Society::PlayerBuyMarketEquipment(world, 0, 6));
+            spent += Game::EquipmentOffer(6)->price;
+        }
+        assert(Game::MoveBagEquipment(world, bagIndex(world.player, 6), EquipmentSlot::Weapon));
+        assert(Near(Game::EquipmentDamageMultiplier(world.player), 1.25f));
+        assert(Game::MoveEquippedToBag(world, EquipmentSlot::Weapon, bagIndex(world.player, 5)));
+        assert(Near(Game::EquipmentDamageMultiplier(world.player), 1.12f));
+
+        LevelOne::Session battle;
+        battle.equipmentDamageMultiplier = Game::EquipmentDamageMultiplier(world.player);
+        battle.equipmentDamageTakenMultiplier = Game::EquipmentDamageTakenMultiplier(world.player);
+        assert(Near(LevelOne::Damage(battle), 12.f * 1.12f));
+        LevelOne::Hurt(battle, 20.f);
+        assert(Near(battle.health, 83.f));
+        battle.invulnerable = 0;
+        LevelOne::Hurt(battle, 100.f, false);
+        assert(battle.phase == LevelOne::Defeated);
+
+        world.player.p = Game::VillageCenter(0);
+        world.wildlifeInitialized = true;
+        Game::Animal animal;
+        animal.actor.id = 1;
+        animal.actor.p = animal.actor.home = {20, 0};
+        world.wildlife.push_back(animal);
+        assert(WorldCombat::Fire(world, true));
+        assert(Near(world.worldShots.back().damage, 12.f * 1.12f));
+        Wildlife::Update(world, .01, true);
+        assert(Near(world.player.health, 100.f - 8.f * .85f));
+
+        assert(Game::Save(world, L"x64/balance/equipment13.txt"));
+        Game::World loaded;
+        bool damaged = false;
+        assert(Game::Load(loaded, damaged, L"x64/balance/equipment13.txt") && !damaged);
+        assert(loaded.player.inventory == world.player.inventory && loaded.society.gold == 200 - spent);
+        assert(loaded.player.equipped == world.player.equipped);
+        assert(Game::MoveEquippedToBag(loaded, EquipmentSlot::Armor, bagIndex(loaded.player, 0)));
+        assert(Game::EquippedItem(loaded.player, EquipmentSlot::Armor) == 0);
+        assert(Game::OwnsEquipment(loaded.player, 7));
+        assert(!Society::PlayerSellMarketEquipment(loaded, 0, 7));
+        loaded.player.p = Game::VillageShopEntrance(0);
+        assert(!Society::PlayerSellMarketEquipment(loaded, 0, 5));
+        assert(Society::PlayerSellMarketEquipment(loaded, 0, 7));
+        assert(loaded.society.gold == 200 - spent + Society::MarketEquipmentSalePrice(7));
+        assert(!Game::OwnsEquipment(loaded.player, 7));
+        assert(!Society::PlayerSellMarketEquipment(loaded, 0, 7));
+    }
 }
 
 int main(int argc,char** argv)
 {
-    CheckGrowthAndRespawn();CheckFieldGrowth();CheckSaveMigration();
+    CheckGrowthAndRespawn();CheckFieldGrowth();CheckSaveMigration();CheckEquipment();
     if(argc>1)
     {
         Game::World actual;bool damaged=false;

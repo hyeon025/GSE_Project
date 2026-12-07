@@ -21,10 +21,12 @@ Distributed under the What The Hell License.
 #include "WorldMonitor.h"
 #include "AudioEngine.h"
 #include "PixelUi.h"
+#include "TitleScreen.h"
 
 using namespace Game;
 World g_World;
 std::unique_ptr<Renderer> g_Renderer;
+std::unique_ptr<TitleScreen> g_Title;
 std::unique_ptr<GameScene> g_Scene;
 std::unique_ptr<LevelOneView> g_LevelView;
 std::unique_ptr<WorldMonitor> g_Monitor;
@@ -64,6 +66,7 @@ Ability g_Secondary = AbilityCount;
 int g_MouseX = 0, g_MouseY = 0;
 bool g_Dialog = false, g_DeathConfirm = false, g_SaveBlocked = false, g_Focused = true;
 bool g_NpcEconomy = false;
+bool g_EquipmentShop = false;
 std::wstring g_NpcDialogue;
 int g_DivorceSpeaker = 0;
 std::function<void()> g_HoverTooltip;
@@ -159,6 +162,9 @@ enum Action
     LeaveHome,
     SleepAtHome,
     DivorceNpc,
+    EquipmentShopOpen,
+    VillageShopOpen,
+    VillageShopMode,
     AvatarHairColor = 200,
     AvatarSkin = 220,
     AvatarHairShape = 240,
@@ -166,11 +172,16 @@ enum Action
     AvatarOutfit = 280,
     AvatarCloth = 300,
     SelectTrainingFirst = 320,
+    EquipmentBuyFirst = 400,
+    EquipmentTargetFirst = 430,
+    EquipmentCategoryFirst = 450,
+    EquipmentSellFirst = 470,
     AffinitySelect = 1000
 };
 
 constexpr int WorldMapPanel = 6;
 constexpr int InventoryPanel = 7;
+constexpr int VillageShopPanel = 8;
 constexpr unsigned char InventoryLeft = 128, InventoryRight = 129;
 constexpr unsigned char SprintLeft = 130, SprintRight = 131;
 
@@ -186,8 +197,41 @@ constexpr InventoryItem InventoryItems[] = {
     {L"\ubaa9\uc7ac", L"\uc57c\uc601\uc9c0\ub97c \uc218\ub9ac\ud558\uac70\ub098 \uc8fc\ubbfc\uc758 \uc0c8 \uc0b6\uc744 \ub3c4\uc6b8 \ub54c \uc0ac\uc6a9\ud569\ub2c8\ub2e4."},
     {L"\uae30\uc5b5 \ud30c\ud3b8", L"\uae30\uc5b5\uc774 \uae43\ub4e0 \uc81c\ub2e8\uc5d0 \ubc14\uce60 \uc218 \uc788\uc2b5\ub2c8\ub2e4."}
 };
-static_assert(sizeof(InventoryItems) / sizeof(InventoryItems[0]) == InventoryItemCount, "Missing inventory item metadata");
+static_assert(sizeof(InventoryItems) / sizeof(InventoryItems[0]) == FirstEquipmentItem - 1, "Missing item metadata");
 int g_InventorySlot = 0, g_InventoryDrag = -1;
+int g_ShopVillage = -1;
+EquipmentSlot g_ShopCategory = EquipmentSlot::Weapon;
+bool g_ShopSelling = false;
+
+const wchar_t* EquipmentSlotName(EquipmentSlot slot)
+{
+    static const wchar_t* const names[] = {L"\ubb34\uae30", L"\ud22c\uad6c", L"\uac11\uc637", L"\ubc14\uc9c0", L"\ubd80\uce20"};
+    static_assert(sizeof(names) / sizeof(names[0]) == EquipmentSlotCount, "Missing equipment slot labels");
+    return names[(int)slot];
+}
+
+const wchar_t* InventoryItemName(int item)
+{
+    const auto* offer = EquipmentOffer(item);
+    return offer ? offer->name : InventoryItems[item - 1].name;
+}
+
+std::vector<int> MarketItems(EquipmentSlot slot)
+{
+    std::vector<int> items;
+    for (int item = FirstEquipmentItem; item <= InventoryItemCount; ++item)
+    {
+        if (EquipmentOffer(item)->slot == slot) items.push_back(item);
+    }
+    return items;
+}
+
+std::wstring EquipmentBonus(int item)
+{
+    const auto& offer = *EquipmentOffer(item);
+    return std::wstring(offer.slot == EquipmentSlot::Weapon ? L"\uacf5\uaca9 \ud53c\ud574 +" : L"\ubc1b\ub294 \ud53c\ud574 -") +
+        std::to_wstring(offer.bonusPercent) + L"%";
+}
 
 void AbilityUse(bool secondary);
 
@@ -518,6 +562,16 @@ std::vector<Choice> Choices()
         {
             return c;
         }
+        if (g_EquipmentShop)
+        {
+            for (int item : Society::MerchantEquipment(n))
+            {
+                c.push_back({InventoryItemName(item), EquipmentBuyFirst + item - FirstEquipmentItem,
+                             Society::CanBuyEquipment(g_World, n, item)});
+            }
+            c.push_back({L"\ub3cc\uc544\uac00\uae30", NpcSocial, true});
+            return c;
+        }
         if (g_NpcEconomy)
         {
             bool trade = Society::CanTrade(g_World, n);
@@ -539,6 +593,10 @@ std::vector<Choice> Choices()
             return c;
         }
         c.push_back({L"\uac70\ub798 / \uc804\ud22c", NpcEconomy, true});
+        if (n.life.job == Society::Merchant)
+        {
+            c.push_back({L"\uc0c1\uc778\uc758 \uc7a5\ube44 \ubcf4\uae30", EquipmentShopOpen, Society::CanTrade(g_World, n)});
+        }
         double talkWait = Affinity::Remaining(g_World.society.elapsed, n.affinity.lastTalk, Affinity::TalkCooldown);
         std::wstring talkReward = n.relationship >= 100 ? L"\ucd5c\ub300 \ud638\uac10\ub3c4" : talkWait > 1e-8
             ? L"\ud638\uac10\ub3c4 \ubcf4\uc0c1\uae4c\uc9c0 " + std::to_wstring((int)std::ceil(talkWait)) + L"\ucd08"
@@ -803,6 +861,56 @@ void Act(int action)
         {
             Notify(L"\uc774\ud63c\ud588\uc2b5\ub2c8\ub2e4.", true);
             QueueWorldSave();
+        }
+        return;
+    }
+    if (action == VillageShopOpen)
+    {
+        if (!g_Panel && !g_Dialog && !InCombat() && (g_ShopVillage = NearbyVillageShop(g_World)) >= 0)
+        {
+            g_ShopCategory = EquipmentSlot::Weapon;
+            g_ShopSelling = false;
+            g_Panel = VillageShopPanel;
+            g_Buttons.clear();
+            std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+        }
+        return;
+    }
+    if (g_Panel == VillageShopPanel)
+    {
+        if (action == Close)
+        {
+            g_Panel = 0;
+            g_ShopVillage = -1;
+            g_Buttons.clear();
+        }
+        else if (action >= EquipmentCategoryFirst && action < EquipmentCategoryFirst + EquipmentSlotCount)
+        {
+            g_ShopCategory = (EquipmentSlot)(action - EquipmentCategoryFirst);
+            g_Buttons.clear();
+        }
+        else if (action == VillageShopMode)
+        {
+            g_ShopSelling = !g_ShopSelling;
+            g_Buttons.clear();
+        }
+        else if (!g_ShopSelling && action >= EquipmentBuyFirst && action < EquipmentBuyFirst + EquipmentItemCount)
+        {
+            const int item = FirstEquipmentItem + action - EquipmentBuyFirst;
+            if (EquipmentOffer(item)->slot == g_ShopCategory && Society::PlayerBuyMarketEquipment(g_World, g_ShopVillage, item))
+            {
+                g_Buttons.clear();
+                QueueWorldSave();
+            }
+        }
+        else if (g_ShopSelling && action >= EquipmentSellFirst && action < EquipmentSellFirst + EquipmentItemCount)
+        {
+            const int item = FirstEquipmentItem + action - EquipmentSellFirst;
+            if (EquipmentOffer(item)->slot == g_ShopCategory && Society::PlayerSellMarketEquipment(g_World, g_ShopVillage, item))
+            {
+                g_Buttons.clear();
+                QueueWorldSave();
+            }
         }
         return;
     }
@@ -1082,6 +1190,7 @@ void Act(int action)
             return;
         }
         g_NpcEconomy = false;
+        g_EquipmentShop = false;
         g_NpcDialogue.clear();
         RefreshTargets();
         if (action == PrologueInspect)
@@ -1163,6 +1272,24 @@ void Act(int action)
         if (action == NpcEconomy || action == NpcSocial)
         {
             g_NpcEconomy = action == NpcEconomy;
+            g_EquipmentShop = false;
+            g_Buttons.clear();
+            return;
+        }
+        if (action == EquipmentShopOpen)
+        {
+            g_EquipmentShop = true;
+            g_Buttons.clear();
+            return;
+        }
+        const int gearIndex = action - EquipmentBuyFirst;
+        if (gearIndex >= 0 && gearIndex < EquipmentItemCount)
+        {
+            if (Society::PlayerBuyEquipment(g_World, n, FirstEquipmentItem + gearIndex))
+            {
+                g_Buttons.clear();
+                QueueWorldSave();
+            }
             return;
         }
         if (action == BuyFood || action == SellHerb)
@@ -1639,14 +1766,62 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
             "......11....", ".....1451...", "....145341..", "...1454331..",
             "..13544321..", "..1543321...", ".14534321...", ".1434331....",
             "..134321....", "...1231.....", "....11......", "............"
+        },
+        {
+            ".......11...", "........31..", "........131.", ".......1.41.",
+            "......1..41.", ".....1..131.", "....1...31..", "...1..131...",
+            "..1..131....", ".13131......", ".111........", "............"
+        },
+        {
+            "......11....", "......451...", ".......451..", ".......1451.",
+            ".....1131451", "....12311.11", "...12321.11.",
+            "..12321.11..", ".1232111....", ".1321.......", ".111........", "............"
+        },
+        {
+            "............", "...11..11...", "..13411341..", ".1344334431.",
+            ".1343333431.", "..13444431..", "...134431...", "...133331...",
+            "...124421...", "...134431...", "....1111....", "............"
+        },
+        {
+            "............", "..111..111..", ".1345114531.", ".1344554431.",
+            ".1443443441.", "..14444441..", "...135531...", "...144441...",
+            "...133331...", "...134431...", "....1111....", "............"
+        },
+        {
+            "............", "....1111....", "...145541...", "..14544441..",
+            "..14444441..", "..11111111..", "..14333341..", "..14322341..",
+            "..14111141..", "...133331...", "....1111....", "............"
+        },
+        {
+            "............", "..11111111..", "..14444441..", "..14344341..",
+            "..14311341..", "..14311341..", "..143..341..", "..143..341..",
+            "..143..341..", "..143..341..", "..111..111..", "............"
+        },
+        {
+            "............", "..111..111..", "..143..341..", "..143..341..",
+            "..143..341..", "..143..341..", ".1343..3431.", ".1343..3431.",
+            ".1221..1221.", ".1111..1111.", "............", "............"
         }
     };
     static const Color palettes[][5] = {
         {{.18f,.095f,.055f}, {.44f,.23f,.11f}, {.66f,.39f,.17f}, {.86f,.60f,.27f}, {.96f,.76f,.41f}},
         {{.09f,.14f,.09f}, {.23f,.38f,.14f}, {.40f,.60f,.25f}, {.63f,.78f,.37f}, {.63f,.47f,.25f}},
         {{.15f,.09f,.055f}, {.36f,.22f,.13f}, {.53f,.34f,.20f}, {.73f,.55f,.32f}, {.83f,.65f,.42f}},
-        {{.12f,.21f,.29f}, {.26f,.39f,.45f}, {.46f,.63f,.68f}, {.65f,.78f,.82f}, {.84f,.91f,.91f}}
+        {{.12f,.21f,.29f}, {.26f,.39f,.45f}, {.46f,.63f,.68f}, {.65f,.78f,.82f}, {.84f,.91f,.91f}},
+        {{.17f,.12f,.08f}, {.36f,.24f,.13f}, {.58f,.39f,.20f}, {.83f,.59f,.33f}, {.91f,.73f,.51f}},
+        {{.10f,.14f,.17f}, {.51f,.32f,.19f}, {.73f,.48f,.27f}, {.58f,.70f,.74f}, {.87f,.91f,.90f}},
+        {{.17f,.12f,.09f}, {.35f,.23f,.13f}, {.53f,.36f,.23f}, {.70f,.51f,.33f}, {.88f,.73f,.53f}},
+        {{.14f,.18f,.21f}, {.30f,.37f,.41f}, {.47f,.55f,.60f}, {.63f,.72f,.75f}, {.88f,.92f,.89f}},
+        {{.14f,.18f,.21f}, {.29f,.36f,.41f}, {.44f,.51f,.56f}, {.63f,.70f,.74f}, {.83f,.89f,.90f}},
+        {{.14f,.13f,.11f}, {.36f,.31f,.26f}, {.50f,.43f,.34f}, {.68f,.62f,.49f}, {.81f,.75f,.60f}},
+        {{.16f,.12f,.10f}, {.34f,.24f,.17f}, {.52f,.36f,.24f}, {.73f,.54f,.34f}, {.84f,.63f,.41f}}
     };
+    static_assert(sizeof(sprites) / sizeof(sprites[0]) == sizeof(palettes) / sizeof(palettes[0]), "Missing palette");
+    if (slot >= 8)
+    {
+        constexpr int equipmentSprites[] = {5, 8, 7, 9, 10};
+        slot = equipmentSprites[(int)EquipmentOffer(slot + 1)->slot];
+    }
     g_Renderer->CachedMesh(Renderer::MeshKind::InventoryIcon, slot, x * g_UiScale, y * g_UiScale,
         size * g_UiScale / pixels, opacity, [slot]
         {
@@ -1664,6 +1839,13 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
                 }
             }
         }, false);
+}
+
+int DraggedInventoryItem()
+{
+    if (g_InventoryDrag < 0) return 0;
+    if (g_InventoryDrag < InventoryCapacity) return g_World.player.inventory[g_InventoryDrag];
+    return EquippedItem(g_World.player, (EquipmentSlot)(g_InventoryDrag - InventoryCapacity));
 }
 
 bool DrawInventorySlot(float x, float y, float size, int slot, bool detailed = false)
@@ -1706,8 +1888,17 @@ void DrawInventoryTooltip(int item, float centerX, float bottom)
     const float x = std::max(8.f, std::min(UiWidth() - width - 8, centerX - width * .5f));
     const float y = std::max(8.f, bottom - height);
     PaperPanel(x, y, width, height);
-    Text(x + 14, y + 8, InventoryItems[item - 1].name, PixelUi::Gold(), 17);
-    Wrap(x + 14, y + 35, width - 28, InventoryItems[item - 1].description, g_Ink, 14);
+    Text(x + 14, y + 8, InventoryItemName(item), PixelUi::Gold(), 17);
+    if (const auto* offer = EquipmentOffer(item))
+    {
+        Text(x + 14, y + 35, EquipmentBonus(item), g_Ink, 14);
+        const bool equipped = EquippedItem(g_World.player, offer->slot) == item;
+        Text(x + 14, y + 58, equipped ? L"\uac00\ubc29\uc73c\ub85c \ub4dc\ub798\uadf8\ud574 \ud574\uc81c" : L"\uc7a5\ube44 \uce78\uc5d0 \ub4dc\ub798\uadf8\ud574 \ucc29\uc6a9", g_Muted, 13);
+    }
+    else
+    {
+        Wrap(x + 14, y + 35, width - 28, InventoryItems[item - 1].description, g_Ink, 14);
+    }
 }
 
 void DrawInventoryHotbar(float footerHeight)
@@ -1730,10 +1921,37 @@ void DrawInventoryHotbar(float footerHeight)
     else if (!g_Panel && !g_Dialog && g_SleepTimer <= 0 && HoldingBread() &&
              (InCombat() ? CanEatBread(g_World.player, CurrentLevel().health, LevelOne::MaxHealth(CurrentLevel())) :
                            CanEatBread(g_World.player, g_World.player.health, 100.f)) &&
-             (InCombat() || (!NearbyHomeAction() && (g_World.player.indoors || g_TargetKind < 0))))
+             (InCombat() || (!NearbyHomeAction() && NearbyVillageShop(g_World) < 0 &&
+                             (g_World.player.indoors || g_TargetKind < 0))))
     {
         PaperPanel(UiWidth() * .5f - 52, y - 28, 104, 24);
         Text(UiWidth() * .5f - 39, y - 25, L"E  \ube75 \uba39\uae30", g_Ink, 13);
+    }
+}
+
+void DrawEquipmentTarget(float x, float y, float width, EquipmentSlot slot)
+{
+    constexpr float height = 61;
+    const int index = (int)slot;
+    const int item = EquippedItem(g_World.player, slot);
+    const bool hovered = Hover(x, y, width, height);
+    const auto* draggedOffer = EquipmentOffer(DraggedInventoryItem());
+    const bool accepts = g_InventoryDrag >= 0 && g_InventoryDrag < InventoryCapacity && draggedOffer &&
+        draggedOffer->slot == slot;
+    const Color border = accepts ? g_Accent : item ? PixelUi::Positive() :
+        hovered ? g_Muted : PixelUi::Edge();
+    PixelUi::Panel(*g_Renderer, g_UiScale, x, y, width, height,
+                   accepts ? Color(.10f, .23f, .29f) : PixelUi::Inset(), border, 6);
+    g_Buttons.push_back({x, y, width, height, EquipmentTargetFirst + index, false, L""});
+    const std::wstring label = EquipmentSlotName(slot);
+    Text(PixelUi::ButtonLabelX(x, width, label, 12), y + 43, label, accepts ? g_Accent : g_Muted, 12);
+    if (item && g_InventoryDrag != InventoryCapacity + index)
+    {
+        DrawInventoryIcon(item - 1, x + (width - 35) * .5f, y + 5, 35, 1.f);
+        if (hovered && g_InventoryDrag < 0)
+        {
+            g_HoverTooltip = [=] { DrawInventoryTooltip(item, x + width * .5f, y - 7); };
+        }
     }
 }
 
@@ -1742,27 +1960,151 @@ void DrawInventory()
     g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
     g_Buttons.erase(std::remove_if(g_Buttons.begin(), g_Buttons.end(),
                     [](const Button& button) { return button.action != InventoryOpen; }), g_Buttons.end());
-    constexpr float slotSize = 68, step = 72, padding = 18;
-    constexpr float width = (InventoryColumns - 1) * step + slotSize + 2 * padding;
-    constexpr float height = (InventoryRows - 1) * step + slotSize + 2 * padding;
-    const float x = std::max(386.f, (UiWidth() - width) * .5f), y = (UiHeight() - height) * .5f - 24;
+    const bool compact = UiWidth() < 1176;
+    const float width = compact ? 338.f : 560.f, height = compact ? 388.f : 306.f;
+    const float slotSize = compact ? 59.f : 68.f, step = compact ? 64.f : 72.f;
+    const float gridWidth = (InventoryColumns - 1) * step + slotSize;
+    const float gridLeft = compact ? (width - gridWidth) * .5f : 246.f;
+    const float gridTop = compact ? 187.f : 18.f;
+    const float x = compact ? 378 + (UiWidth() - 234 - 378 - width) * .5f :
+        std::max(378.f, (UiWidth() - width) * .5f);
+    const float y = compact ? std::max(82.f, std::min((UiHeight() - height) * .5f, UiHeight() - height - 166))
+        : (UiHeight() - height) * .5f;
     PaperPanel(x, y, width, height);
+    const auto& player = g_World.player;
+    const float previewWidth = compact ? 116.f : 209.f, previewHeight = compact ? 94.f : 133.f;
+    PixelUi::Panel(*g_Renderer, g_UiScale, x + 17, y + 18, previewWidth, previewHeight,
+                   PixelUi::Inset(), PixelUi::Edge(), 8);
+    Art::DrawRequest preview;
+    preview.assets = g_Scene->PlayerEquipmentRecipe();
+    preview.style = player.profile.style;
+    preview.clip = "Idle";
+    preview.seconds = glfwGetTime();
+    preview.yaw = Art::FacingYaw(CharacterFacing::Front);
+    preview.x = (x + 17 + previewWidth * .5f) * g_UiScale;
+    preview.y = (y + 18 + previewHeight - 21) * g_UiScale;
+    preview.scale = (compact ? .9f : 1.35f) * g_UiScale;
+    preview.deferAnimation = true;
+    preview.preciseDepth = true;
+    preview.animationStream = (std::uint64_t(1) << 63) | 1;
+    g_Renderer->Ellipse(preview.x, preview.y, 43 * g_UiScale, 9 * g_UiScale,
+                        Color(.02f, .03f, .025f, .8f), Color(.02f, .03f, .025f, 0));
+    if (!Art::Draw(*g_Renderer, preview))
+    {
+        Text(x + 26, y + 70, L"\uc544\ubc14\ud0c0 \uc900\ube44 \uc911", g_Muted, 12);
+    }
+    if (compact)
+    {
+        DrawEquipmentTarget(x + 39, y + 116, 72, EquipmentSlot::Weapon);
+        for (int i = 0; i < EquipmentSlotCount - 1; ++i)
+        {
+            DrawEquipmentTarget(x + 152 + (i % 2) * 82, y + 27 + (i / 2) * 69, 74, (EquipmentSlot)(i + 1));
+        }
+    }
+    else
+    {
+        DrawEquipmentTarget(x + 85, y + 158, 72, EquipmentSlot::Weapon);
+        for (int i = 0; i < EquipmentSlotCount - 1; ++i)
+        {
+            DrawEquipmentTarget(x + 17 + i * 53, y + 226, 50, (EquipmentSlot)(i + 1));
+        }
+    }
     for (int slot = 0; slot < InventoryCapacity; ++slot)
     {
-        const float slotX = x + padding + slot % InventoryColumns * step;
-        const float slotY = y + padding + slot / InventoryColumns * step;
+        const float slotX = x + gridLeft + slot % InventoryColumns * step;
+        const float slotY = y + gridTop + slot / InventoryColumns * step;
         if (DrawInventorySlot(slotX, slotY, slotSize, slot, true) && g_InventoryDrag < 0)
         {
             const int item = g_World.player.inventory[slot];
             if (item) g_HoverTooltip = [=] { DrawInventoryTooltip(item, slotX + slotSize * .5f, slotY - 7); };
         }
     }
-    if (g_InventoryDrag >= 0)
-    {
-        const int item = g_World.player.inventory[g_InventoryDrag];
-        if (item) DrawInventoryIcon(item - 1, g_MouseX / g_UiScale - 20, g_MouseY / g_UiScale - 20, 40, .91f);
-    }
+    const int item = DraggedInventoryItem();
+    if (item) DrawInventoryIcon(item - 1, g_MouseX / g_UiScale - 20, g_MouseY / g_UiScale - 20, 40, .91f);
     g_Renderer->Flush();
+}
+
+void DrawEquipmentShop(const Npc* merchant)
+{
+    constexpr float width = 640, height = 424, cardWidth = 290, cardHeight = 116;
+    const float x = (UiWidth() - width) * .5f, y = (UiHeight() - height) * .5f;
+    Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
+    PaperPanel(x, y, width, height);
+    const bool selling = !merchant && g_ShopSelling;
+    Text(x + 24, y + 17, merchant ? merchant->Name() :
+         selling ? L"\uc7a5\ube44 \ud310\ub9e4" : L"\ub9c8\uc744 \uc7a5\ube44 \uc0c1\uc810", g_Ink, 22);
+    Text(x + 446, y + 26, L"\ubcf4\uc720 \uc740\ud654 " + std::to_wstring(g_World.society.gold), PixelUi::Gold(), 16);
+    auto items = MarketItems(g_ShopCategory);
+    if (merchant)
+    {
+        const auto stock = Society::MerchantEquipment(*merchant);
+        items.assign(stock.begin(), stock.end());
+        Text(x + 24, y + 63, L"\uc0c1\uc778 \uac00\uaca9", g_Muted, 15);
+    }
+    else
+    {
+        for (int i = 0; i < EquipmentSlotCount; ++i)
+        {
+            const auto slot = (EquipmentSlot)i;
+            const float left = x + 24 + 119 * i;
+            AddButton(left, y + 59, 112, 31, EquipmentSlotName(slot), EquipmentCategoryFirst + i,
+                      slot != g_ShopCategory);
+            if (slot == g_ShopCategory)
+            {
+                Line(left + 10, y + 88, left + 102, y + 88, 2, g_Accent);
+            }
+        }
+    }
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        const int item = items[i];
+        const auto& offer = *EquipmentOffer(item);
+        const int price = merchant ? Society::MerchantEquipmentPrice(item) :
+            selling ? Society::MarketEquipmentSalePrice(item) : offer.price;
+        const float left = x + 24 + (i % 2) * (cardWidth + 12);
+        const float top = y + 105 + (i / 2) * (cardHeight + 10);
+        PixelUi::Panel(*g_Renderer, g_UiScale, left, top, cardWidth, cardHeight,
+                       PixelUi::Inset(), PixelUi::Edge(), 7);
+        DrawInventoryIcon(item - 1, left + 13, top + 13, 48, 1.f);
+        Text(left + 74, top + 13, InventoryItemName(item), g_Ink, 17);
+        Text(left + 74, top + 39, EquipmentBonus(item), g_Muted, 14);
+        Text(left + 16, top + 79, L"\uc740\ud654 " + std::to_wstring(price), PixelUi::Gold(), 15);
+        const bool owned = OwnsEquipment(g_World.player, item);
+        if (selling)
+        {
+            const bool available = Society::CanSellMarketEquipment(g_World, g_ShopVillage, item);
+            const wchar_t* label = !owned ? L"\ubbf8\ubcf4\uc720" :
+                EquippedItem(g_World.player, offer.slot) == item ? L"\ucc29\uc6a9 \uc911" :
+                available ? L"\ud310\ub9e4" : L"\uac70\ub798 \ubd88\uac00";
+            AddButton(left + 164, top + 71, 112, 32, label,
+                      EquipmentSellFirst + item - FirstEquipmentItem, available);
+        }
+        else
+        {
+            const bool available = merchant ? Society::CanBuyEquipment(g_World, *merchant, item) :
+                Society::CanBuyMarketEquipment(g_World, g_ShopVillage, item);
+            const wchar_t* label = owned ? L"\ubcf4\uc720 \uc911" :
+                g_World.society.gold < price ? L"\uc740\ud654 \ubd80\uc871" :
+                !CanAddEquipment(g_World.player, item) ? L"\uac00\ubc29 \ubd80\uc871" :
+                available ? L"\uad6c\ub9e4" : L"\uac70\ub798 \ubd88\uac00";
+            AddButton(left + 164, top + 71, 112, 32, label,
+                      EquipmentBuyFirst + item - FirstEquipmentItem, available);
+        }
+    }
+    if (g_SaveBlocked || g_ToastTime > 0)
+    {
+        const std::wstring message = g_SaveBlocked
+            ? L"\uae30\uc874 \uae30\ub85d\uc744 \uc77d\uc9c0 \ubabb\ud574 \uad6c\ub9e4 \ub0b4\uc6a9\uc744 \uc800\uc7a5\ud560 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4."
+            : g_Toast;
+        Wrap(x + (merchant ? 24.f : 158.f), y + height - 49,
+             width - (merchant ? 180.f : 310.f), message, g_Muted, 13);
+    }
+    if (!merchant)
+    {
+        AddButton(x + 24, y + height - 47, 120, 32, selling ? L"\uad6c\ub9e4 \ubaa9\ub85d" : L"\ud310\ub9e4 \ubaa9\ub85d", VillageShopMode);
+    }
+    AddButton(x + width - 132, y + height - 47, 108, 32,
+              merchant ? L"\ub3cc\uc544\uac00\uae30" : L"\ub2eb\uae30", merchant ? NpcSocial : Close);
 }
 
 void IconButton(float x, float y, int action, const std::wstring& label)
@@ -1828,11 +2170,17 @@ void DrawHouseGlyph(float x, float y)
     Box(x - 1, y + 2, 2, 3, PixelUi::Inset());
 }
 
+std::wstring HouseDistanceLabel()
+{
+    const double distance = g_World.player.indoors ? 0.0 : Distance(g_World.player.p, PlayerHouseEntrance());
+    return L"\uc9d1\uae4c\uc9c0 " + std::to_wstring((long long)std::ceil(distance)) + L"m";
+}
+
 void Map(const Vec* questTarget)
 {
     constexpr float y = 84, size = 192;
     const float x = UiWidth() - 216;
-    PaperPanel(x - 8, y - 8, size + 16, size + 16);
+    PaperPanel(x - 8, y - 8, size + 16, size + 38);
     Box(x, y, size, size, PixelUi::Inset());
     // The mask depends only on the exact map center. Keep every moving frame's
     // samples unchanged, but avoid 2,304 road queries per idle frame.
@@ -1980,6 +2328,8 @@ void Map(const Vec* questTarget)
     Line(x + 26, y + 28, x + 26 + nx * 12, y + 28 + ny * 12, 1.5f, mapInk);
     Text(x + 22 + nx * 20, y + 20 + ny * 20, L"N", mapInk, 13);
     PixelUi::Keycap(*g_Renderer, g_UiScale, x + size - 26, y + 2, 24, 21, L"M");
+    DrawHouseGlyph(x + 16, y + size + 14);
+    Text(x + 32, y + size + 4, HouseDistanceLabel(), houseColor, 14);
 }
 
 void DrawWorldMap()
@@ -2063,6 +2413,8 @@ void DrawWorldMap()
          edge > 1 ? L"\ud50c\ub808\uc774\uc5b4 \ubc29\ud5a5 \u00b7 \uc9c0\ub3c4 \ubc16" : L"\ud50c\ub808\uc774\uc5b4 \uc704\uce58", g_Ink, 15);
     Box(mapX + 210, y + height - 34, 13, 13, mapInk);
     Text(mapX + 231, y + height - 36, L"\ub9c8\uc744", g_Ink, 15);
+    DrawHouseGlyph(mapX + 325, y + height - 28);
+    Text(mapX + 341, y + height - 36, HouseDistanceLabel(), houseColor, 15);
 }
 
 void SidePanel()
@@ -2654,6 +3006,12 @@ void RenderUI()
         g_Renderer->Flush();
         return;
     }
+    if (g_Panel == VillageShopPanel)
+    {
+        DrawEquipmentShop(nullptr);
+        g_Renderer->Flush();
+        return;
+    }
     auto& p = g_World.player;
     float w = UiWidth(), h = UiHeight();
     const bool showGameHud = !g_Dialog && (!g_Panel || g_Panel == InventoryPanel);
@@ -2733,7 +3091,7 @@ void RenderUI()
     if (showGameHud)
     {
         Map(hasQuestTarget ? &questTarget : nullptr);
-        AddButton(w - 224, 295, 208, 38, L"\uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
+        AddButton(w - 224, 316, 208, 38, L"\uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
     }
     PaperPanel(16, h - 57, 252, 39);
     Text(
@@ -2758,21 +3116,30 @@ void RenderUI()
     AddButton(w - 158, h - 94, 134, 29, std::wstring(LearnedActionName(g_Secondary)) + L"  R",
               CastAdjacent, proficiency > 0 && p.stamina >= LearnedAbilityCost(proficiency));
     const bool byHome = NearbyHomeAction() == EnterHome;
-    if ((g_TargetKind >= 0 || byHome) && showGameHud)
+    const int shopVillage = NearbyVillageShop(g_World);
+    const bool byShop = !byHome && shopVillage >= 0;
+    if ((g_TargetKind >= 0 || byHome || byShop) && showGameHud)
     {
         const bool resident = g_TargetKind == 2;
         const float cw = 500.f, cx = (w - cw) * .5f;
-        std::wstring name = byHome ? L"\uc9d1" : TargetName();
+        std::wstring name = byHome ? L"\uc9d1" : byShop
+            ? std::wstring(Society::VillageName(shopVillage)) + L" \uc7a5\ud130" : TargetName();
         if (name.size() > 22)
         {
             name = name.substr(0, 21) + L"...";
         }
         PaperPanel(cx, h - 156, cw, 58);
         Text(cx + 16, h - 137, name, g_Ink, 15);
-        const float actionWidth = byHome ? 136.f : 100.f;
+        const float actionWidth = byHome || byShop ? 136.f : 100.f;
         AddButton(cx + cw - actionWidth - 10, h - 147, actionWidth, 40,
-            byHome ? L"\uc9d1\uc5d0 \ub4e4\uc5b4\uac00\uae30" : resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30",
-            byHome ? EnterHome : Open);
+            byHome ? L"\uc9d1\uc5d0 \ub4e4\uc5b4\uac00\uae30" : byShop
+                ? L"\uc0c1\uc810 \uc5f4\uae30  E" : resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30",
+            byHome ? EnterHome : byShop ? VillageShopOpen : Open);
+        if (byShop && g_TargetKind >= 0)
+        {
+            AddButton(cx + cw - actionWidth - 114, h - 147, 94, 40,
+                      resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30", Open);
+        }
     }
     if (g_Panel && g_Panel != InventoryPanel)
     {
@@ -2808,6 +3175,12 @@ void RenderUI()
         if (!g_NpcDialogue.empty() && g_TargetKind == 2 && !g_DeathConfirm)
         {
             DrawNpcDialogue(g_World.npcs[g_TargetIndex], showGain, gainProgress);
+            g_Renderer->Flush();
+            return;
+        }
+        if (g_EquipmentShop && g_TargetKind == 2 && !g_DeathConfirm)
+        {
+            DrawEquipmentShop(&g_World.npcs[g_TargetIndex]);
             g_Renderer->Flush();
             return;
         }
@@ -2899,15 +3272,34 @@ void DrawHomeUi()
     }
 }
 
+void PresentFrame()
+{
+    g_Renderer->EndFrame();
+    auto swapStart = std::chrono::steady_clock::now();
+    glfwSwapBuffers(g_Window);
+    g_PreviousSwapMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swapStart).count();
+}
+
 void Display()
 {
     if (!g_Renderer)
     {
         return;
     }
-    g_World.player.inventory = InventoryLayout(g_World.player);
     g_Renderer->SetGameFrameTiming(g_UpdateMs, g_PreviousSwapMs);
     g_Renderer->BeginFrame();
+    if (g_Title)
+    {
+        g_Renderer->BeginInterface();
+        glClearColor(.025f, .041f, .063f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        g_Title->Draw(g_Width, g_Height, g_MouseX, g_MouseY, g_Audio.IsMuted() ? 0 : g_Audio.VolumePercent(),
+                      g_Renderer->GetPostProcessing().enabled);
+        PresentFrame();
+        return;
+    }
+
+    g_World.player.inventory = InventoryLayout(g_World.player);
     g_Renderer->BeginWorld();
     if (g_World.player.indoors)
     {
@@ -2974,10 +3366,7 @@ void Display()
             }
         }
     );
-    g_Renderer->EndFrame();
-    auto swapStart = std::chrono::steady_clock::now();
-    glfwSwapBuffers(g_Window);
-    g_PreviousSwapMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swapStart).count();
+    PresentFrame();
 }
 
 IsometricView::Point MovementInput()
@@ -3053,6 +3442,8 @@ void Update(float dt)
             return;
         }
         auto& level = CurrentLevel();
+        level.equipmentDamageMultiplier = EquipmentDamageMultiplier(g_World.player);
+        level.equipmentDamageTakenMultiplier = EquipmentDamageTakenMultiplier(g_World.player);
         const bool waitingForBoss = LevelOne::HasNextBoss(level);
         if (!waitingForBoss)
         {
@@ -3298,6 +3689,10 @@ void UpdateAudio(float dt, bool encounter)
 
 void Idle()
 {
+    if (g_Title)
+    {
+        return;
+    }
     auto updateStart = std::chrono::steady_clock::now();
     double now = glfwGetTime();
     float dt = (float)std::max(0.0, std::min(.05, now - g_LastTick));
@@ -3371,6 +3766,35 @@ void KeyDown(unsigned char key, int, int)
     }
     if (g_Panel == InventoryPanel)
     {
+        if (key == '\r')
+        {
+            g_World.player.inventory = InventoryLayout(g_World.player);
+            if (const auto* offer = EquipmentOffer(g_World.player.inventory[g_InventorySlot]))
+            {
+                if (MoveBagEquipment(g_World, g_InventorySlot, offer->slot))
+                {
+                    g_InventoryDrag = -1;
+                    QueueWorldSave();
+                }
+            }
+        }
+        return;
+    }
+    if (g_Panel == VillageShopPanel)
+    {
+        if (key == 27)
+        {
+            Act(Close);
+        }
+        else if (key >= '1' && key <= '4')
+        {
+            const auto items = MarketItems(g_ShopCategory);
+            const size_t index = key - '1';
+            if (index < items.size() && !g_ShopSelling)
+            {
+                Act(EquipmentBuyFirst + items[index] - FirstEquipmentItem);
+            }
+        }
         return;
     }
     if (InCombat())
@@ -3423,6 +3847,11 @@ void KeyDown(unsigned char key, int, int)
         if (homeAction)
         {
             Act(homeAction);
+            return;
+        }
+        if (NearbyVillageShop(g_World) >= 0)
+        {
+            Act(VillageShopOpen);
             return;
         }
         if (!g_World.player.indoors) RefreshTargets();
@@ -3529,31 +3958,102 @@ int InventorySlotUnderCursor()
     return -1;
 }
 
+int EquipmentSlotUnderCursor()
+{
+    for (const auto& button : g_Buttons)
+    {
+        const int slot = button.action - EquipmentTargetFirst;
+        if (slot >= 0 && slot < EquipmentSlotCount && Hover(button.x, button.y, button.w, button.h))
+        {
+            return slot;
+        }
+    }
+    return -1;
+}
+
+void BeginGame(bool continueSave);
+
+void HandleTitleAction(TitleScreen::Action action)
+{
+    switch (action)
+    {
+    case TitleScreen::Action::NewGame: BeginGame(false); break;
+    case TitleScreen::Action::Continue: BeginGame(true); break;
+    case TitleScreen::Action::Exit: glfwSetWindowShouldClose(g_Window, GLFW_TRUE); break;
+    case TitleScreen::Action::Sound: g_Audio.SetVolumePercent(g_Title->RequestedVolume()); break;
+    case TitleScreen::Action::Effects: SpecialKey(GLFW_KEY_F6, 0, 0); break;
+    case TitleScreen::Action::None: break;
+    }
+}
+
 void Mouse(int button, int state, int x, int y)
 {
     g_MouseX = x;
     g_MouseY = y;
+    if (g_Title)
+    {
+        if (button != GLFW_MOUSE_BUTTON_LEFT || glfwWindowShouldClose(g_Window))
+        {
+            return;
+        }
+        if (state == GLFW_RELEASE)
+        {
+            g_Title->Release();
+        }
+        else if (state == GLFW_PRESS)
+        {
+            const int volume = g_Audio.IsMuted() ? 0 : g_Audio.VolumePercent();
+            HandleTitleAction(g_Title->Click(g_Width, g_Height, x, y, volume));
+        }
+        return;
+    }
     if (g_Panel == InventoryPanel && button == GLFW_MOUSE_BUTTON_LEFT)
     {
         const int slot = InventorySlotUnderCursor();
+        const int equipment = EquipmentSlotUnderCursor();
         auto& player = g_World.player;
         player.inventory = InventoryLayout(player);
         if (state == GLFW_RELEASE)
         {
-            if (slot >= 0 && g_InventoryDrag >= 0 && slot != g_InventoryDrag && player.inventory[g_InventoryDrag])
+            const int from = g_InventoryDrag;
+            g_InventoryDrag = -1;
+            bool moved = false;
+            if (from >= InventoryCapacity && slot >= 0)
             {
-                std::swap(player.inventory[slot], player.inventory[g_InventoryDrag]);
-                g_InventorySlot = slot;
-                g_World.dirty = true;
+                moved = MoveEquippedToBag(g_World, (EquipmentSlot)(from - InventoryCapacity), slot);
+            }
+            else if (from >= 0 && from < InventoryCapacity)
+            {
+                if (equipment >= 0)
+                {
+                    moved = MoveBagEquipment(g_World, from, (EquipmentSlot)equipment);
+                }
+                else if (slot >= 0 && slot != from && player.inventory[from])
+                {
+                    std::swap(player.inventory[slot], player.inventory[from]);
+                    g_World.dirty = true;
+                    moved = true;
+                }
+            }
+            if (moved)
+            {
+                if (slot >= 0)
+                {
+                    g_InventorySlot = slot;
+                }
                 QueueWorldSave();
             }
-            g_InventoryDrag = -1;
             return;
         }
         if (state == GLFW_PRESS && slot >= 0)
         {
             g_InventorySlot = slot;
             g_InventoryDrag = player.inventory[slot] ? slot : -1;
+            return;
+        }
+        if (state == GLFW_PRESS && equipment >= 0)
+        {
+            g_InventoryDrag = EquippedItem(player, (EquipmentSlot)equipment) ? InventoryCapacity + equipment : -1;
             return;
         }
     }
@@ -3598,11 +4098,15 @@ void Motion(int x, int y)
 {
     g_MouseX = x;
     g_MouseY = y;
+    if (g_Title)
+    {
+        HandleTitleAction(g_Title->Drag(g_Width, g_Height, x));
+    }
 }
 
 void Wheel(int, int direction, int, int)
 {
-    if (g_Panel == 4 || g_Panel == InventoryPanel)
+    if (g_Title || g_Panel == 4 || g_Panel == InventoryPanel)
     {
         return;
     }
@@ -3633,6 +4137,7 @@ void Entry(int state)
 {
     if (state == GLFW_FALSE)
     {
+        g_MouseX = g_MouseY = -1;
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
     }
 }
@@ -3642,6 +4147,10 @@ void Visibility(int state)
     g_Focused = state == GLFW_TRUE;
     if (!g_Focused)
     {
+        if (g_Title)
+        {
+            g_Title->Release();
+        }
         g_InventoryDrag = -1;
         std::fill(std::begin(g_Keys), std::end(g_Keys), false);
         GameAudio::Context context;
@@ -3660,13 +4169,71 @@ void OnClose()
         g_Monitor->Publish(g_World, true, true);
         g_Monitor.reset();
     }
-    if (!g_SaveBlocked)
+    if (!g_Title && !g_SaveBlocked)
     {
         Persist();
     }
     g_LevelView.reset();
     g_Scene.reset();
+    g_Title.reset();
     g_Renderer.reset();
+}
+
+void BeginGame(bool continueSave)
+{
+    const bool loaded = continueSave && Load(g_World, g_SaveBlocked);
+    g_NextAffinityFeedbackId = g_World.affinity.nextId;
+    if (!loaded)
+    {
+        g_World.player.p = PlayerHouseEntrance();
+        g_World.player.checkpoint = g_World.player.p;
+    }
+    Society::Initialize(g_World);
+    g_Monitor.reset(new WorldMonitor());
+    if (!Walkable(g_World.player.p))
+    {
+        g_World.player.p = VillageCenter(Society::NearestVillage(g_World.player.p));
+        g_World.dirty = true;
+    }
+    if (!Walkable(g_World.player.checkpoint))
+    {
+        g_World.player.checkpoint = VillageCenter(Society::NearestVillage(g_World.player.checkpoint));
+        g_World.dirty = true;
+    }
+    Story::PrepareMemories(g_World);
+    if (!g_World.levelOne.seed)
+    {
+        LevelOne::Start(g_World.levelOne, NewLevelSeed(), false);
+    }
+    g_World.levelOne.active = false;
+    g_LevelView.reset(new LevelOneView(*g_Scene, CurrentLevel()));
+    if (!loaded)
+    {
+        g_World.Record(Awakened);
+    }
+    const auto& training = g_World.player.training;
+    const auto strongest = std::max_element(training.begin(), training.end());
+    if (*strongest > 0)
+    {
+        g_Secondary = (Ability)(strongest - training.begin());
+    }
+    if (g_SaveBlocked)
+    {
+        Notify(
+            L"\uae30\uc874 \uc800\uc7a5\uc744 \uc77d\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uc6d0\ubcf8\uc740 \ubcf4\uc874\ub429\ub2c8\ub2e4."
+        );
+    }
+    else
+    {
+        Notify(
+            loaded
+                ? L"\ub2f9\uc2e0\uc774 \ub0a8\uae34 \uc138\uacc4\ub85c \ub3cc\uc544\uc654\uc2b5\ub2c8\ub2e4."
+                : std::wstring(Society::VillageName(0)) + L"\uc758 \uc9d1 \uc55e\uc5d0\uc11c \uc5ec\uc815\uc744 \uc2dc\uc791\ud569\ub2c8\ub2e4."
+        );
+    }
+    RefreshTargets();
+    g_LastTick = glfwGetTime();
+    g_Title.reset();
 }
 
 int main(int argc, char** argv)
@@ -3744,61 +4311,18 @@ int main(int argc, char** argv)
     g_Scene->width = g_Width;
     g_Scene->height = g_Height;
     g_Audio.Initialize();
-    bool loaded = Load(g_World, g_SaveBlocked);
-    g_NextAffinityFeedbackId = g_World.affinity.nextId;
-    g_World.levelOne.active=false;
-    Society::Initialize(g_World);
-    g_Monitor.reset(new WorldMonitor());
-    if (!Walkable(g_World.player.p))
+    wchar_t executable[32768] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, executable, _countof(executable));
+    std::wstring installed;
+    if (length && length < _countof(executable))
     {
-        g_World.player.p = VillageCenter(Society::NearestVillage(g_World.player.p));
-        g_World.dirty = true;
+        const std::wstring path(executable, length);
+        installed = path.substr(0, path.find_last_of(L"/\\") + 1);
     }
-    if (!Walkable(g_World.player.checkpoint))
-    {
-        g_World.player.checkpoint = VillageCenter(Society::NearestVillage(g_World.player.checkpoint));
-        g_World.dirty = true;
-    }
-    Story::PrepareMemories(g_World);
-    if (!g_World.levelOne.seed)
-    {
-        LevelOne::Start(g_World.levelOne, NewLevelSeed(), false);
-    }
-    if (!loaded)
-    {
-        g_World.levelOne.active = false;
-    }
-    g_LevelView.reset(new LevelOneView(*g_Scene, CurrentLevel()));
-    if (!loaded)
-    {
-        g_World.Record(Awakened);
-    }
-    const auto& training = g_World.player.training;
-    const auto strongest = std::max_element(training.begin(), training.end());
-    if (*strongest > 0)
-    {
-        g_Secondary = (Ability)(strongest - training.begin());
-    }
-    if (g_SaveBlocked)
-    {
-        Notify(
-            L"\uae30\uc874 \uc800\uc7a5\uc744 \uc77d\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uc6d0\ubcf8\uc740 \ubcf4\uc874\ub429\ub2c8\ub2e4."
-        );
-    }
-    else
-    {
-        Notify(
-            loaded
-                ? L"\ub2f9\uc2e0\uc774 \ub0a8\uae34 \uc138\uacc4\ub85c \ub3cc\uc544\uc654\uc2b5\ub2c8\ub2e4."
-                : L"\uaebc\uc9c4 \uc57c\uc601\uc9c0 \ub108\uba38\ub85c \ub204\uad70\uac00\uc758 \uae30\uce68\uc774 \ub4e4\ub9bd\ub2c8\ub2e4."
-        );
-    }
-    RefreshTargets();
-    g_LastTick = glfwGetTime();
-    if (InCombat() && !g_SaveBlocked)
-    {
-        LevelOne::Notice(CurrentLevel(), LevelOne::AreaName(CurrentLevel()));
-    }
+    const auto& artRoot = Art::Assets().Root();
+    const auto titleSource = artRoot.empty() ? std::wstring{} : artRoot + L"\\Prototypes\\TitleScreen\\DawnVillage\\";
+    g_Title.reset(new TitleScreen(*g_Renderer, installed + L"TitleScreen\\", titleSource));
+    g_MouseX = g_MouseY = -1;
     glfwSetFramebufferSizeCallback(
         g_Window,
         [](GLFWwindow*, int width, int height)
@@ -3813,6 +4337,17 @@ int main(int argc, char** argv)
         g_Window,
         [](GLFWwindow* window, int key, int, int action, int mods)
         {
+            if (g_Title)
+            {
+                const bool repeats = key == GLFW_KEY_BACKSPACE || key == GLFW_KEY_LEFT ||
+                                     key == GLFW_KEY_RIGHT || key == GLFW_KEY_UP || key == GLFW_KEY_DOWN;
+                if (g_Title->SettingsOpen() && (action == GLFW_PRESS || (action == GLFW_REPEAT && repeats)))
+                {
+                    HandleTitleAction(g_Title->Key(key, g_Audio.IsMuted() ? 0 : g_Audio.VolumePercent(),
+                                                   (mods & GLFW_MOD_SHIFT) != 0));
+                }
+                return;
+            }
             if (key == GLFW_KEY_F9)
             {
                 if (action == GLFW_PRESS)
@@ -3947,7 +4482,10 @@ int main(int argc, char** argv)
         g_Window,
         [](GLFWwindow*, unsigned int code)
         {
-            InputProfileCharacter(code);
+            if (!g_Title)
+            {
+                InputProfileCharacter(code);
+            }
         }
     );
     glfwSetCursorPosCallback(

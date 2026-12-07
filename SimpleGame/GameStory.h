@@ -552,7 +552,7 @@ namespace Story
         auto& boss = battle.enemies.back();
         boss.health = boss.maxHealth = std::min(
             9500.f,
-            std::max(mode == 2 ? 1450.f : 2100.f, LevelOne::Damage(battle) * (mode == 2 ? 55 : 82))
+            std::max(mode == 2 ? 1450.f : 2100.f, LevelOne::BaseDamage(battle) * (mode == 2 ? 55 : 82))
         );
         if (mode == 2)
         {

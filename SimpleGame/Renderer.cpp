@@ -276,6 +276,19 @@ void Renderer::BeginWorld()
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
 
+void Renderer::BeginInterface()
+{
+    FlushBatch(BatchBreak::Pass);
+    m_Pass = Pass::Interface;
+    m_RenderingHdr = false;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, m_Width, m_Height);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
 void Renderer::Fullscreen(GLuint program, GLuint destination, int width, int height, GLuint source)
 {
     glDisable(GL_DEPTH_TEST);

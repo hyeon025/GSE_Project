@@ -29,6 +29,53 @@ public:
     {
     }
 
+    std::vector<std::string> PlayerEquipmentRecipe() const
+    {
+        using Game::EquipmentSlot;
+        const auto& player = world.player;
+        const auto& assets = Art::Assets();
+        auto recipe = assets.PlayerRecipe(player.profile.hairShape, player.profile.outfit);
+        if (recipe.empty()) return recipe;
+
+        const int armor = Game::EquippedItem(player, EquipmentSlot::Armor);
+        const int helmet = Game::EquippedItem(player, EquipmentSlot::Helmet);
+        const int legs = Game::EquippedItem(player, EquipmentSlot::Legs);
+        const int boots = Game::EquippedItem(player, EquipmentSlot::Boots);
+        const int weapon = Game::EquippedItem(player, EquipmentSlot::Weapon);
+
+        int torsoIndex = 0, armsIndex = 0;
+        switch (armor)
+        {
+        case 7: torsoIndex = 3; armsIndex = 3; break; // Archer torso and leather sleeves.
+        case 8:
+        case 19: torsoIndex = 2; armsIndex = 2; break; // Plate torso and matching sleeves.
+        }
+        const auto* torso = assets.Part("Torso", torsoIndex);
+        const auto* arms = assets.Part("Arms", armsIndex);
+        const auto* headgear = assets.Part("Headgear", helmet == 9 ? 1 : (helmet == 10 || helmet == 11) ? 2 : 0);
+        const auto* trousers = assets.Part("Legs", legs >= 12 && legs <= 14 ? legs - 11 : 0);
+        const auto* feet = assets.Part("Feet", boots == 15 ? 2 : (boots == 16 || boots == 17) ? 1 : 0);
+
+        for (auto& id : recipe)
+        {
+            const auto* part = assets.Find(id);
+            if (!part) continue;
+            // The rig's assembly contract hides hair whenever headgear is present.
+            if (part->slot == "Hair" && headgear) id = headgear->id;
+            else if (part->slot == "Torso" && torso && arms) id = torso->id;
+            else if (part->slot == "Arms" && torso && arms) id = arms->id;
+            else if (part->slot == "Legs" && trousers) id = trousers->id;
+            else if (part->slot == "Feet" && feet) id = feet->id;
+        }
+
+        // Both bows share the rigged hand mesh. The catalog has no rigged crossbow.
+        if (weapon == 5 || weapon == 18)
+        {
+            if (const auto* bow = assets.Part("Mainhand", 2)) recipe.push_back(bow->id);
+        }
+        return recipe;
+    }
+
     SceneGraph graph;
     SceneGraph interfaceGraph;
     SceneGraph simulationGraph;
@@ -1029,7 +1076,7 @@ public:
         }
         else
         {
-            imported.assets = player ? Art::Assets().PlayerRecipe(world.player.profile.hairShape, world.player.profile.outfit)
+            imported.assets = player ? PlayerEquipmentRecipe()
                                      : Art::Assets().Recipe((unsigned)id);
             imported.style = player ? world.player.profile.style : Art::Styles::Npc((unsigned)id);
         }
@@ -1384,7 +1431,7 @@ public:
             else
             {
                 const auto& profile = world.player.profile;
-                art.assets = Art::Assets().PlayerRecipe(profile.hairShape, profile.outfit);
+                art.assets = PlayerEquipmentRecipe();
                 art.style = profile.style;
             }
             const auto bed = home.Bed();

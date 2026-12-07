@@ -857,6 +857,7 @@ namespace GameAudio
         bool initialized = false;
         bool failed = false;
         bool muted = false;
+        int volumePercent = 75;
 
         bool Check(HRESULT result, const char* operation)
         {
@@ -887,6 +888,11 @@ namespace GameAudio
         bool CanHear() const
         {
             return context.audible && !muted;
+        }
+
+        float MasterGain() const
+        {
+            return CanHear() ? volumePercent / 100.0f : 0.0f;
         }
 
         bool StopVoice(Voice& voice)
@@ -1077,7 +1083,7 @@ namespace GameAudio
             }
             activityTimer = 7.0f;
             initialized = true;
-            Check(master->SetVolume(CanHear() ? 0.75f : 0.0f), "MasteringVoice::SetVolume(ready)");
+            Check(master->SetVolume(MasterGain()), "MasteringVoice::SetVolume(ready)");
             if (!Healthy())
             {
                 return false;
@@ -1245,7 +1251,7 @@ namespace GameAudio
                 Healthy();
                 return;
             }
-            Check(master->SetVolume(0.75f), "MasteringVoice::SetVolume");
+            Check(master->SetVolume(MasterGain()), "MasteringVoice::SetVolume");
             Reclaim();
             for (Voice& voice : voices)
             {
@@ -1443,6 +1449,29 @@ namespace GameAudio
         impl_->Play(cue, x, y);
     }
 
+    bool Engine::IsMuted() const
+    {
+        return impl_->muted;
+    }
+
+    void Engine::SetVolumePercent(int percent)
+    {
+        impl_->volumePercent = (std::max)(0, (std::min)(100, percent));
+        if (impl_->volumePercent > 0)
+        {
+            impl_->muted = false;
+        }
+        if (impl_->Healthy())
+        {
+            impl_->Check(impl_->master->SetVolume(impl_->MasterGain()), "MasteringVoice::SetVolume(setting)");
+        }
+    }
+
+    int Engine::VolumePercent() const
+    {
+        return impl_->volumePercent;
+    }
+
     void Engine::ToggleMute()
     {
         if (!impl_->Healthy())
@@ -1465,7 +1494,7 @@ namespace GameAudio
         }
         else
         {
-            impl_->Check(impl_->master->SetVolume(0.75f), "MasteringVoice::SetVolume(unmute)");
+            impl_->Check(impl_->master->SetVolume(impl_->MasterGain()), "MasteringVoice::SetVolume(unmute)");
         }
         impl_->Healthy();
     }

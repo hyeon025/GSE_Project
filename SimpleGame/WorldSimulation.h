@@ -863,6 +863,7 @@ namespace Society
                 l.cooldown = 2.5;
                 w.society.playerHitRecovery = 1.5;
                 float damage = l.playerProvoked > 0 ? 6 + n.power * .1f : 3 + n.power * .03f;
+                damage *= Game::EquipmentDamageTakenMultiplier(w.player);
                 w.player.health = std::max(0.f, w.player.health - damage);
                 GameAudio::Emit(GameAudio::Cue::PlayerHurt, w.player.p.x, w.player.p.y);
                 if (l.activity == Raiding)
@@ -1295,6 +1296,100 @@ namespace Society
                Game::VillageAt(n.p) == Game::VillageAt(w.player.p);
     }
 
+    inline std::array<int, 4> MerchantEquipment(const Game::Npc& n)
+    {
+        const int start = static_cast<unsigned>(n.id) % Game::EquipmentItemCount;
+        std::array<int, 4> stock = {};
+        for (int i = 0; i < static_cast<int>(stock.size()); ++i)
+        {
+            stock[i] = Game::FirstEquipmentItem + (start + i * 4) % Game::EquipmentItemCount;
+        }
+        return stock;
+    }
+
+    inline int MerchantEquipmentPrice(int item)
+    {
+        const auto* offer = Game::EquipmentOffer(item);
+        return offer ? std::max(1, (offer->price * 83 + 50) / 100) : 0;
+    }
+
+    inline bool CanBuyEquipment(const Game::World& w, const Game::Npc& n, int item)
+    {
+        const int price = MerchantEquipmentPrice(item);
+        if (!price || w.player.indoors || !CanTrade(w, n) || !Game::CanAddEquipment(w.player, item) ||
+            w.society.gold < price || n.life.gold > 1000000 - price)
+        {
+            return false;
+        }
+        const auto stock = MerchantEquipment(n);
+        return std::find(stock.begin(), stock.end(), item) != stock.end();
+    }
+
+    inline bool PlayerBuyEquipment(Game::World& w, Game::Npc& n, int item)
+    {
+        if (!CanBuyEquipment(w, n, item))
+        {
+            return false;
+        }
+        const int price = MerchantEquipmentPrice(item);
+        w.society.gold -= price;
+        n.life.gold += price;
+        w.player.ownedEquipment[item - Game::FirstEquipmentItem] = true;
+        w.player.inventory = Game::InventoryLayout(w.player);
+        ++w.society.trades;
+        Record(w, GoodsBought, 0, n.id, 1);
+        Affinity::Apply(w, n, Affinity::Trade);
+        return true;
+    }
+
+    inline bool CanBuyMarketEquipment(const Game::World& w, int village, int item)
+    {
+        const auto* offer = Game::EquipmentOffer(item);
+        return offer && village >= 0 && village < VillageCount && Game::NearbyVillageShop(w) == village &&
+            w.society.gold >= offer->price && Game::CanAddEquipment(w.player, item);
+    }
+
+    inline bool PlayerBuyMarketEquipment(Game::World& w, int village, int item)
+    {
+        if (!CanBuyMarketEquipment(w, village, item))
+        {
+            return false;
+        }
+        w.society.gold -= Game::EquipmentOffer(item)->price;
+        w.player.ownedEquipment[item - Game::FirstEquipmentItem] = true;
+        w.player.inventory = Game::InventoryLayout(w.player);
+        ++w.society.trades;
+        Record(w, GoodsBought, 0, 0, 1);
+        return true;
+    }
+
+    inline int MarketEquipmentSalePrice(int item)
+    {
+        const auto* offer = Game::EquipmentOffer(item);
+        return offer ? offer->price / 2 : 0;
+    }
+
+    inline bool CanSellMarketEquipment(const Game::World& w, int village, int item)
+    {
+        const int price = MarketEquipmentSalePrice(item);
+        return price > 0 && village >= 0 && village < VillageCount && Game::NearbyVillageShop(w) == village &&
+            w.society.gold <= 1000000 - price && Game::InventoryQuantity(w.player, item) > 0;
+    }
+
+    inline bool PlayerSellMarketEquipment(Game::World& w, int village, int item)
+    {
+        if (!CanSellMarketEquipment(w, village, item))
+        {
+            return false;
+        }
+        w.society.gold += MarketEquipmentSalePrice(item);
+        w.player.ownedEquipment[item - Game::FirstEquipmentItem] = false;
+        w.player.inventory = Game::InventoryLayout(w.player);
+        ++w.society.trades;
+        Record(w, GoodsSold, 0, 0, 1);
+        return true;
+    }
+
     inline bool PlayerTrade(Game::World& w, Game::Npc& n, bool buy)
     {
         if (!CanTrade(w, n))
@@ -1344,13 +1439,14 @@ namespace Society
         n->life.playerProvoked = 12;
         n->life.playerChase = 0;
         n->life.cooldown = std::max(n->life.cooldown, .8);
-        n->life.health = std::max(0.f, n->life.health - 22);
+        const float damage = 22.f * Game::EquipmentDamageMultiplier(w.player);
+        n->life.health = std::max(0.f, n->life.health - damage);
         GameAudio::Emit(GameAudio::Cue::Attack, w.player.p.x, w.player.p.y);
         GameAudio::Emit(GameAudio::Cue::ResidentHurt, n->p.x, n->p.y);
         n->life.hitFlash = HitFlashDuration;
         w.player.echo[0] += 2;
         ++w.player.echo[5];
-        Record(w, Assault, 0, id, 22);
+        Record(w, Assault, 0, id, (int)std::lround(damage));
         for (auto& guard : w.npcs)
         {
             if (guard.life.alive && guard.life.job == Guardian && Game::Distance(guard.p, w.player.p) < 200)
