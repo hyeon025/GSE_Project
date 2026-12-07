@@ -253,18 +253,31 @@ public:
         r.Flush();
     }
 
+    float HomeZoom() const
+    {
+        return std::min(2.0f, std::min(width / 520.f, height / 325.f));
+    }
+
     void DrawQuestArrow(Game::Vec target, float uiScale)
     {
-        const auto player = world.player.p;
+        const bool indoors = world.player.indoors;
+        const auto player = indoors ? world.player.roomPosition : world.player.p;
+        if (indoors) target = Game::PlayerHome(world).Door();
         const auto direction = IsometricView::Project({target.x - player.x, target.y - player.y, 0});
         const double length = std::hypot(direction.x, direction.y);
-        if (!std::isfinite(length) || length < 1e-6) return;
+        if (!std::isfinite(length)) return;
 
-        const Game::Vec heading(direction.x / length, direction.y / length);
-        const auto feet = Project(player);
+        const bool arrived = length < 8;
+        const Game::Vec heading = arrived ? Game::Vec(0, 1) : Game::Vec(direction.x / length, direction.y / length);
+        auto feet = Project(player);
+        if (indoors)
+        {
+            const auto position = IsometricView::Project({player.x, player.y, 0});
+            feet = {width * .5 + position.x * HomeZoom(), height * IsometricView::AnchorY + position.y * HomeZoom()};
+        }
         // A ground-space circle projects to an ellipse centered at the player's feet.
         const double radius = 30 / std::hypot(heading.x, heading.y / IsometricView::GroundDepth);
-        const double offset = (radius + 9) * uiScale;
+        const double offset = (arrived ? -28 : radius + 9) * uiScale;
         const Game::Vec center(feet.x + heading.x * offset, feet.y + heading.y * offset);
 
         const auto point = [&](float forward, float side)
@@ -1381,7 +1394,7 @@ public:
         const float oldZoom = zoom;
         const bool oldOverride = cameraOverride;
         const auto oldCamera = camera;
-        zoom = std::min(2.0f, std::min(width / 520.f, height / 325.f));
+        zoom = HomeZoom();
         cameraOverride = true;
         camera = {};
         r.SetTerrainProfile(0, 0, zoom, false, 0);
@@ -1558,7 +1571,7 @@ public:
                     auto p=Project({});
                     Art::DrawRequest request;
                     request.assets={Wildlife::Asset(a.species)};
-                    request.clip=a.chasing?"Run":a.moving?"Walk":"Idle";
+                    request.clip=a.actor.motion.Clip();
                     request.normalizedTime=a.moving;
                     request.seconds=a.moving?a.actor.motion.ClipPhase():world.time;
                     request.x=(float)p.x;request.y=(float)p.y;request.scale=zoom;

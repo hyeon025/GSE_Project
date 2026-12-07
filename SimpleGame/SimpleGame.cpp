@@ -302,6 +302,38 @@ void Notify(const std::wstring& s, bool atTop = false)
     }
 }
 
+bool HasSecondaryAbility(Ability ability)
+{
+    const auto& player = g_World.player;
+    return ability >= Body && ability < AbilityCount && ability != player.ability && player.training[ability] > 0;
+}
+
+void RefreshSecondaryAbility()
+{
+    if (HasSecondaryAbility(g_Secondary))
+    {
+        return;
+    }
+    g_Secondary = AbilityCount;
+    int strongest = 0;
+    for (int i = Body; i < AbilityCount; ++i)
+    {
+        const auto ability = (Ability)i;
+        if (HasSecondaryAbility(ability) && g_World.player.training[ability] > strongest)
+        {
+            strongest = g_World.player.training[ability];
+            g_Secondary = ability;
+        }
+    }
+}
+
+void NotifyRebirth()
+{
+    RefreshSecondaryAbility();
+    const std::wstring ability = std::wstring(L"\uc0c8 \uc120\ucc9c \uacc4\uc5f4 \ub7 ") + AbilityName(g_World.player.ability);
+    Notify(InCombat() ? ability : Story::DeathMessage(g_World) + std::wstring(L"\n") + ability, true);
+}
+
 void NotifySaveFailure()
 {
     Notify(
@@ -1152,7 +1184,7 @@ void Act(int action)
     if (action >= SelectTrainingFirst && action < SelectTrainingFirst + AbilityCount)
     {
         const auto ability = (Ability)(action - SelectTrainingFirst);
-        if (!InCombat() && g_Panel == 2 && g_World.player.training[ability] > 0)
+        if (!InCombat() && g_Panel == 2 && HasSecondaryAbility(ability))
         {
             g_Secondary = ability;
         }
@@ -1255,7 +1287,7 @@ void Act(int action)
         Die(g_World);
         g_Dialog = false;
         g_DeathConfirm = false;
-        Notify(Story::DeathMessage(g_World));
+        NotifyRebirth();
         RefreshTargets();
         Persist();
         return;
@@ -1519,7 +1551,7 @@ void Act(int action)
     if (p.health <= 0)
     {
         Die(g_World, Story::Ruin);
-        Notify(Story::DeathMessage(g_World));
+        NotifyRebirth();
     }
     g_Dialog = false;
     g_DeathConfirm = false;
@@ -1545,13 +1577,14 @@ void AbilityUse(bool secondary)
 {
     if (g_Dialog || g_Panel || InCombat()) return;
     auto& p = g_World.player;
-    const auto ability = secondary ? g_Secondary : Fate;
-    const int proficiency = ability < AbilityCount ? p.training[ability] : 0;
-    if (secondary && !proficiency)
+    if (secondary && !HasSecondaryAbility(g_Secondary))
     {
         Notify(L"\ubc30\uc6b4 \ubcf4\uc870 \ub2a5\ub825\uc744 \uc120\ud0dd\ud558\uc138\uc694.");
         return;
     }
+    const auto ability = secondary ? g_Secondary : p.ability;
+    constexpr int innateProficiency = 35;
+    const int proficiency = secondary ? p.training[ability] : std::max(innateProficiency, p.training[ability]);
     const float cost = secondary ? LearnedAbilityCost(proficiency) : 25.f;
     if (p.stamina < cost)
     {
@@ -2332,7 +2365,15 @@ void Map(const Vec* questTarget)
     Text(x + 32, y + size + 4, HouseDistanceLabel(), houseColor, 14);
 }
 
-void DrawWorldMap()
+void DrawMapQuestMarker(float x, float y, Color color)
+{
+    Line(x, y - 6, x + 6, y, 2, color);
+    Line(x + 6, y, x, y + 6, 2, color);
+    Line(x, y + 6, x - 6, y, 2, color);
+    Line(x - 6, y, x, y - 6, 2, color);
+}
+
+void DrawWorldMap(const Vec* questTarget)
 {
     constexpr float width = 760, height = 496;
     const float x = (UiWidth() - width) * .5f, y = (UiHeight() - height) * .5f;
@@ -2342,6 +2383,7 @@ void DrawWorldMap()
     const Color mapInk(.87f, .88f, .80f);
     const Color playerGold(1.f, .84f, .26f);
     const Color houseColor = HouseMarkerColor();
+    const Color questColor(.89f, .72f, .52f);
 
     Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
     PaperPanel(x, y, width, height);
@@ -2415,6 +2457,19 @@ void DrawWorldMap()
     Text(mapX + 231, y + height - 36, L"\ub9c8\uc744", g_Ink, 15);
     DrawHouseGlyph(mapX + 325, y + height - 28);
     Text(mapX + 341, y + height - 36, HouseDistanceLabel(), houseColor, 15);
+    if (questTarget)
+    {
+        const Vec quest = project(*questTarget);
+        const double bound = std::max({1.0, std::abs(quest.x - cx) / (mapWidth * .5f - 16),
+                                           std::abs(quest.y - cy) / (mapHeight * .5f - 16)});
+        const float qx = cx + (float)((quest.x - cx) / bound);
+        const float qy = cy + (float)((quest.y - cy) / bound);
+        const float markerY = std::hypot(qx - px, qy - py) < 18 ? qy + (qy < cy ? 19.f : -19.f) : qy;
+        if (markerY != qy) Line(qx, qy, qx, markerY, 1, questColor);
+        DrawMapQuestMarker(qx, markerY, questColor);
+        DrawMapQuestMarker(mapX + 529, y + height - 28, questColor);
+        Text(mapX + 545, y + height - 36, L"\ud018\uc2a4\ud2b8 \ubaa9\ud45c", questColor, 15);
+    }
 }
 
 void SidePanel()
@@ -2445,7 +2500,7 @@ void SidePanel()
                 x + 20,
                 row + 32,
                 w - 40,
-                L"\uc9d5\uc870 \uc77d\uae30: \ubcf4\uae09\ud488\uacfc \uae30\uc5b5\uc758 \ubc29\ud5a5\uc744 \uac10\uc9c0\ud55c\ub2e4. \uae30\ub825 25.",
+                std::wstring(LearnedActionName(p.ability)) + L"  Q \ub7 \uae30\ub825 25",
                 g_Muted,
                 14
             ) +
@@ -2458,7 +2513,7 @@ void SidePanel()
             const std::wstring state = innate ? L"\uc120\ucc9c" :
                 std::wstring(Adjacent(p.ability, ability) ? L"\uc778\uc811" : L"\ube44\uc778\uc811") +
                     L"  \u00b7  " + std::to_wstring(proficiency) + L"/" + std::to_wstring(MaxProficiency);
-            if (proficiency)
+            if (HasSecondaryAbility(ability))
             {
                 g_Buttons.push_back({x + 12, row - 2, w - 24, 26, SelectTrainingFirst + i, true, L""});
                 if (ability == g_Secondary)
@@ -2471,7 +2526,7 @@ void SidePanel()
             Text(x + 110, row, state, proficiency || innate ? g_Ink : g_Muted, 14);
             row += 28;
         }
-        if (g_Secondary < AbilityCount && p.training[g_Secondary] > 0)
+        if (HasSecondaryAbility(g_Secondary))
         {
             const int proficiency = p.training[g_Secondary];
             Text(x + 20, row + 8, std::wstring(LearnedActionName(g_Secondary)) + L"  R  \u00b7  \uae30\ub825 " +
@@ -2823,7 +2878,7 @@ float DrawStoryQuest(const Vec* target)
     row = Wrap(textX, row + 4, textWidth, directions, g_Muted, 13);
     if (target)
     {
-        Text(textX, row, L"\ubaa9\ud45c\uae4c\uc9c0 " + std::to_wstring((int)std::ceil(Distance(g_World.player.p, *target))) + L"m",
+        Text(textX, row, L"\ubaa9\ud45c\uae4c\uc9c0 " + std::to_wstring((long long)std::ceil(Distance(g_World.player.p, *target))) + L"m",
              g_Accent, 13);
         row += 22;
     }
@@ -2867,7 +2922,7 @@ void DrawPrologueGuide(const Site* site)
     if (site)
     {
         const double distance = Distance(g_World.player.p, site->p);
-        Text(36, 301, std::wstring(L"\ubaa9\ud45c \u00b7 ") + SiteName(*site) + L"  " + std::to_wstring((int)std::ceil(distance)) + L"m",
+        Text(36, 301, std::wstring(L"\ubaa9\ud45c \u00b7 ") + SiteName(*site) + L"  " + std::to_wstring((long long)std::ceil(distance)) + L"m",
              g_Accent, 15);
         if (distance < InteractionRange)
         {
@@ -3000,9 +3055,12 @@ void RenderUI()
     }
     g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
     g_Buttons.clear();
+    Vec questTarget;
+    Site prologueSite{};
+    const bool hasQuestTarget = Story::FindQuestTarget(g_World, questTarget, &prologueSite);
     if (g_Panel == WorldMapPanel)
     {
-        DrawWorldMap();
+        DrawWorldMap(hasQuestTarget ? &questTarget : nullptr);
         g_Renderer->Flush();
         return;
     }
@@ -3015,12 +3073,12 @@ void RenderUI()
     auto& p = g_World.player;
     float w = UiWidth(), h = UiHeight();
     const bool showGameHud = !g_Dialog && (!g_Panel || g_Panel == InventoryPanel);
-    Vec questTarget;
-    bool hasQuestTarget = false;
+    if (hasQuestTarget)
+    {
+        g_Scene->DrawQuestArrow(questTarget, g_UiScale);
+    }
     if (showGameHud)
     {
-        Site prologueSite{};
-        hasQuestTarget = Story::FindQuestTarget(g_World, questTarget, &prologueSite);
         float questBottom = PrologueCardBottom;
         if (g_World.story.stage == Story::Prologue)
         {
@@ -3029,10 +3087,6 @@ void RenderUI()
         else
         {
             questBottom = DrawStoryQuest(hasQuestTarget ? &questTarget : nullptr);
-        }
-        if (hasQuestTarget)
-        {
-            g_Scene->DrawQuestArrow(questTarget, g_UiScale);
         }
         const float marketY = questBottom + 23.f;
         const float marketHeight = 52 + 22.f * std::min<size_t>(3, g_World.society.events.size());
@@ -3097,7 +3151,7 @@ void RenderUI()
     Text(
         24,
         h - 47,
-        std::wstring(L"\uace0\uc720\ub2a5\ub825 \u00b7 ") + AbilityName(p.ability) + L" / \uc9d5\uc870 \uc77d\uae30",
+        std::wstring(L"\uace0\uc720\ub2a5\ub825 \u00b7 ") + AbilityName(p.ability) + L" / " + LearnedActionName(p.ability),
         g_Muted,
         14
     );
@@ -3111,8 +3165,8 @@ void RenderUI()
         PaperPanel(405, 50, 226, 26);
         Text(417, 54, p.profile.name, g_Muted, 13);
     }
-    AddButton(w - 292, h - 94, 124, 29, L"\uc9d5\uc870 \uc77d\uae30  Q", CastInnate, p.stamina >= 25);
-    const int proficiency = g_Secondary < AbilityCount ? p.training[g_Secondary] : 0;
+    AddButton(w - 292, h - 94, 124, 29, std::wstring(LearnedActionName(p.ability)) + L"  Q", CastInnate, p.stamina >= 25);
+    const int proficiency = HasSecondaryAbility(g_Secondary) ? p.training[g_Secondary] : 0;
     AddButton(w - 158, h - 94, 134, 29, std::wstring(LearnedActionName(g_Secondary)) + L"  R",
               CastAdjacent, proficiency > 0 && p.stamina >= LearnedAbilityCost(proficiency));
     const bool byHome = NearbyHomeAction() == EnterHome;
@@ -3230,8 +3284,10 @@ void RenderUI()
     {
         const float tw = std::min(g_ToastAtTop ? 480.f : 720.f, w - 48);
         const float y = g_ToastAtTop ? 108.f : h - (g_TargetKind >= 0 ? 277 : 208);
-        PaperPanel((w - tw) * .5f, y, tw, 60);
-        Wrap((w - tw) * .5f + 18, y + 11, tw - 36, g_Toast, g_Ink, 15);
+        const float x = (w - tw) * .5f;
+        const float bottom = Wrap(x + 18, y + 11, tw - 36, g_Toast, g_Ink, 15, false);
+        PaperPanel(x, y, tw, std::max(60.f, bottom - y + 4));
+        Wrap(x + 18, y + 11, tw - 36, g_Toast, g_Ink, 15);
     }
     if (showGameHud)
     {
@@ -3244,6 +3300,11 @@ void DrawHomeUi()
 {
     g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
     g_Buttons.clear();
+    Vec questTarget;
+    if (g_SleepTimer <= 0 && Story::FindQuestTarget(g_World, questTarget))
+    {
+        g_Scene->DrawQuestArrow(questTarget, g_UiScale);
+    }
     const float w = UiWidth(), h = UiHeight();
     DrawPlayerStatus();
     PaperPanel(w - 224, 14, 208, 58);
@@ -3490,6 +3551,7 @@ void Update(float dt)
                             : level.encounter == 3 ? Story::FinalBattle
                                                    : Story::Field;
                 Die(g_World, cause);
+                NotifyRebirth();
             }
             else if (level.phase == LevelOne::Cleared)
             {
@@ -3551,7 +3613,7 @@ void Update(float dt)
         g_Dialog = g_DeathConfirm = false;
         g_DivorceSpeaker = 0;
         g_Panel = 0;
-        Notify(Story::DeathMessage(g_World));
+        NotifyRebirth();
     }
     if (g_Dialog && g_TargetKind == 2 &&
         (g_TargetIndex < 0 || g_TargetIndex >= (int)g_World.npcs.size() ||
@@ -4211,12 +4273,7 @@ void BeginGame(bool continueSave)
     {
         g_World.Record(Awakened);
     }
-    const auto& training = g_World.player.training;
-    const auto strongest = std::max_element(training.begin(), training.end());
-    if (*strongest > 0)
-    {
-        g_Secondary = (Ability)(strongest - training.begin());
-    }
+    RefreshSecondaryAbility();
     if (g_SaveBlocked)
     {
         Notify(

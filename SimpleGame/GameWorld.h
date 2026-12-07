@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <random>
 #include <set>
 #include <vector>
 #include <ShlObj.h>
@@ -149,6 +150,9 @@ namespace Game
         Vec destination;
         bool chasing = false, moving = false;
         float yaw = 0;
+        // Session-local pursuit state.
+        Vec pursuitGoal;
+        double blockedChaseTime = 0, chaseRetry = 0;
     };
 
     constexpr int InventoryColumns = 4, InventoryRows = 3;
@@ -1111,6 +1115,9 @@ namespace Game
 
     inline void Die(World& w, int cause = Story::Offering)
     {
+        static thread_local std::mt19937 rebirthRandom{std::random_device{}()};
+        std::uniform_int_distribution<int> innateAbility(Body, AbilityCount - 1);
+        const auto rebirthAbility = static_cast<Ability>(innateAbility(rebirthRandom));
         w.player.indoors = false;
         Story::DeathRecord record;
         record.id = ++w.deaths;
@@ -1189,6 +1196,7 @@ namespace Game
             w.story.stage = Story::Successors;
         }
         w.player.p = w.player.checkpoint;
+        w.player.ability = rebirthAbility;
         w.player.health = w.player.stamina = 100;
         w.society.playerRaidGrace = 30;
         w.society.playerHitRecovery = 2;
@@ -1421,7 +1429,8 @@ namespace Game
             {
                 return false;
             }
-            if (proficiency && (i == p.ability || (version < 11 && !Adjacent(p.ability, (Ability)i))))
+            // Rebirth can make a previously trained ability innate in a current save.
+            if (version < 13 && proficiency && (i == p.ability || (version < 11 && !Adjacent(p.ability, (Ability)i))))
             {
                 return false;
             }

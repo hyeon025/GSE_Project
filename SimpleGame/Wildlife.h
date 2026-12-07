@@ -59,6 +59,28 @@ namespace Wildlife
         }
         w.wildlifeInitialized=true;
     }
+    inline void AbandonBlockedChase(Game::Animal& a,unsigned sequence)
+    {
+        a.actor.life.target=0;
+        a.chasing=false;
+        a.blockedChaseTime=0;
+        a.chaseRetry=2.5;
+        a.actor.life.navigation.valid=false;
+        a.wander=5+a.actor.id%6;
+
+        // Prefer a local escape that can be walked even when the search budget is spent.
+        for(unsigned attempt=0;attempt<8;++attempt)
+        {
+            const auto goal=Society::NearbyPoint(a.actor,a.actor.p,80,sequence+attempt);
+            if(Game::Distance(a.actor.p,goal)>=12 && Game::Distance(a.actor.home,goal)<380 &&
+               NpcNavigation::Clear(a.actor.p,goal))
+            {
+                a.destination=goal;
+                return;
+            }
+        }
+        a.destination=Society::NearbyPoint(a.actor,a.actor.home,120,sequence);
+    }
     inline void Update(Game::World& w,double dt,bool playerPresent)
     {
         Initialize(w);
@@ -67,6 +89,7 @@ namespace Wildlife
         {
             InitializeStats(a,w.levelOne);
             a.cooldown=std::max(0.0,a.cooldown-dt);
+            a.chaseRetry=std::max(0.0,a.chaseRetry-dt);
             a.hitFlash=std::max(0.f,a.hitFlash-(float)dt);
             if(a.health<=0)
             {
@@ -77,6 +100,9 @@ namespace Wildlife
                     InitializeStats(a,w.levelOne); // A new encounter snapshots current growth.
                     a.hitFlash=0;a.cooldown=0;
                     a.actor.p=a.actor.home;a.chasing=false;a.actor.life.target=0;
+                    a.moving=false;a.actor.motion.Stop();
+                    a.blockedChaseTime=0;a.chaseRetry=0;a.wander=0;
+                    a.actor.life.navigation.valid=false;
                 }
                 continue;
             }
@@ -85,7 +111,7 @@ namespace Wildlife
             bool danger=a.species<3;
             const int previousTarget=a.actor.life.target;
             a.actor.life.target=0;
-            if(danger && Game::Distance(a.actor.p,a.actor.home)<380)
+            if(danger && a.chaseRetry<=0 && Game::Distance(a.actor.p,a.actor.home)<380)
             {
                 auto* resident=Society::Find(w,previousTarget);
                 if(resident && resident->life.alive &&
@@ -114,40 +140,65 @@ namespace Wildlife
                 }
             }
             a.chasing=a.actor.life.target!=0;
+            if(!a.chasing)
+            {
+                a.blockedChaseTime=0;
+                if(previousTarget!=0)
+                {
+                    a.wander=0;
+                    a.actor.life.navigation.valid=false;
+                }
+            }
             if(!a.chasing && distance>1300)
             {
                 a.moving=false;
                 a.actor.motion.Update(0,0,0,0);
                 continue;
             }
+            bool inAttackRange=false;
             if(a.chasing)
             {
                 auto* resident=Society::Find(w,a.actor.life.target);
-                a.destination=resident ? resident->p : w.player.p;
-                if(Game::Distance(a.actor.p,a.destination)>27 || !Society::ClearSegment(a.actor.p,a.destination))
-                    Society::Move(a.actor,a.destination,dt*1.9,&w.society.navigationBudget);
-                else if(resident && a.cooldown<=0)
+                const auto target=resident ? resident->p : w.player.p;
+                const double targetDistance=Game::Distance(a.actor.p,target);
+                inAttackRange=targetDistance<=27 && NpcNavigation::Clear(a.actor.p,target);
+                if(previousTarget!=a.actor.life.target)
                 {
-                    resident->life.health=std::max(0.f,resident->life.health-5);
-                    GameAudio::Emit(GameAudio::Cue::ResidentHurt, resident->p.x, resident->p.y);
-                    resident->life.hitFlash=Society::HitFlashDuration;
-                    a.cooldown=1.8;
-                    w.dirty=true;
-                    if(resident->life.health<=0)
-                        Society::Die(w,*resident,Society::WildlifeKiller);
+                    a.pursuitGoal=target;
+                    a.actor.life.navigation.valid=false;
                 }
-                else if(!resident && a.cooldown<=0 && w.wildlifePlayerCooldown<=0)
+                if(!inAttackRange)
                 {
-                    const float damage = PlayerDamage(a.species) * Game::EquipmentDamageTakenMultiplier(w.player);
-                    w.player.health = std::max(0.f, w.player.health - damage);
-                    GameAudio::Emit(GameAudio::Cue::PlayerHurt, w.player.p.x, w.player.p.y);
-                    a.cooldown=1.8;w.wildlifePlayerCooldown=1;
-                    if(w.player.health<=0)Game::Die(w,Story::VillageRaid);
+                    // Refresh before Move's 12-unit arrival cutoff can strand a stale goal.
+                    if(Game::Distance(a.pursuitGoal,target)>=24 || Game::Distance(a.actor.p,a.pursuitGoal)<12)
+                        a.pursuitGoal=target;
+                    Society::Move(a.actor,a.pursuitGoal,dt*1.9,&w.society.navigationBudget,0,false);
+                }
+                else if(a.cooldown<=0 && (resident || w.wildlifePlayerCooldown<=0))
+                {
+                    if(targetDistance>.001)a.yaw=Yaw({target.x-a.actor.p.x,target.y-a.actor.p.y});
+                    a.cooldown=1.8;
+                    if(resident)
+                    {
+                        resident->life.health=std::max(0.f,resident->life.health-5);
+                        GameAudio::Emit(GameAudio::Cue::ResidentHurt, resident->p.x, resident->p.y);
+                        resident->life.hitFlash=Society::HitFlashDuration;
+                        w.dirty=true;
+                        if(resident->life.health<=0)
+                            Society::Die(w,*resident,Society::WildlifeKiller);
+                    }
+                    else
+                    {
+                        const float damage = PlayerDamage(a.species) * Game::EquipmentDamageTakenMultiplier(w.player);
+                        w.player.health = std::max(0.f, w.player.health - damage);
+                        GameAudio::Emit(GameAudio::Cue::PlayerHurt, w.player.p.x, w.player.p.y);
+                        w.wildlifePlayerCooldown=1;
+                        if(w.player.health<=0)Game::Die(w,Story::VillageRaid);
+                    }
                 }
             }
             else
             {
-                if(previousTarget!=0)a.wander=0;
                 a.wander-=dt;
                 if(a.wander<=0)
                 {
@@ -161,12 +212,18 @@ namespace Wildlife
                     Game::Vec flee(a.actor.p.x+away.x/length*80,a.actor.p.y+away.y/length*80);
                     if(Game::Walkable(flee))a.destination=flee;
                 }
-                Society::Move(a.actor,a.destination,dt,&w.society.navigationBudget);
+                Society::Move(a.actor,a.destination,dt,&w.society.navigationBudget,0,false);
             }
             Game::Vec travel(a.actor.p.x-before.x,a.actor.p.y-before.y);
             a.moving=std::hypot(travel.x,travel.y)>.001;
-            if(a.chasing)a.yaw=Yaw({a.destination.x-a.actor.p.x,a.destination.y-a.actor.p.y});
-            else if(a.moving)a.yaw=Yaw(travel);
+            if(a.moving)a.yaw=Yaw(travel);
+            if(a.moving || inAttackRange)a.blockedChaseTime=0;
+            else if(a.chasing)
+            {
+                a.blockedChaseTime+=dt;
+                if(a.blockedChaseTime>=1.0)
+                    AbandonBlockedChase(a,(unsigned)(w.time/3)+a.actor.id+1);
+            }
             a.actor.motion.Update(travel.x,travel.y,travel.x,travel.y,a.chasing);
         }
     }

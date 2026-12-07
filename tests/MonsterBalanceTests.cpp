@@ -78,6 +78,45 @@ namespace
         }
     }
 
+    void CheckWildlifeBlockedAtMarket()
+    {
+        const Game::Vec market = Game::VillageBuilding(0, 2);
+        const Game::Vec start(market.x - 33, market.y);
+        const Game::Vec player(market.x + 33, market.y + 5);
+        assert(Game::Walkable(start) && Game::Walkable(player));
+        assert(!NpcNavigation::Clear(start, player));
+
+        Game::World world;
+        world.wildlifeInitialized = true;
+        world.player.p = player;
+        Game::Animal wolf;
+        wolf.actor.id = 1;
+        wolf.actor.p = wolf.actor.home = wolf.destination = start;
+        wolf.yaw = .38f;
+        world.wildlife.push_back(wolf);
+
+        auto blocked = world;
+        blocked.society.navigationBudget = 0;
+        Wildlife::Update(blocked, .1, true);
+        assert(blocked.wildlife.front().chasing && !blocked.wildlife.front().moving);
+        assert(Near(blocked.wildlife.front().yaw, wolf.yaw));
+        for (int step = 0; step < 18; ++step)
+        {
+            Wildlife::Update(blocked, .1, true);
+        }
+        assert(!blocked.wildlife.front().chasing);
+        assert(Game::Distance(blocked.wildlife.front().actor.p, start) > 1);
+        assert(blocked.player.health == 100.f);
+
+        // With a search available, a wolf faces the route around the stall.
+        Wildlife::Update(world, .1, true);
+        const auto& moving = world.wildlife.front();
+        assert(moving.chasing && moving.moving);
+        const Game::Vec travel(moving.actor.p.x - start.x, moving.actor.p.y - start.y);
+        assert(Near(moving.yaw, Wildlife::Yaw(travel)));
+        assert(NpcNavigation::Clear(start, moving.actor.p));
+    }
+
     void CheckFieldGrowth()
     {
         for(int level:{1,17,30})for(int kind=LevelOne::Raider;kind<=LevelOne::Boss;++kind)
@@ -164,6 +203,30 @@ namespace
                    migrated.player.training[Game::Life] == 43);
             assert(migrated.levelOne.enemies[0].health==health && migrated.levelOne.enemies[0].maxHealth==maximum);
         }
+    }
+
+    void CheckRebirthAbility()
+    {
+        Game::World world;
+        assert(world.player.ability == Game::Fate);
+        const std::array<int, Game::AbilityCount> training = {{5, 10, 20, 30, 40, 50}};
+        world.player.training = training;
+        // The sentinel verifies assignment without requiring the roll to differ from a valid ability.
+        world.player.ability = Game::AbilityCount;
+        Game::Die(world);
+
+        const auto rolled = world.player.ability;
+        assert(rolled >= Game::Body && rolled < Game::AbilityCount);
+        assert(world.player.training == training);
+        assert(world.story.deaths.size() == 1 && world.npcs.size() == 1);
+        assert(world.story.deaths.front().successorId == world.npcs.front().id);
+
+        const std::wstring path = L"x64/balance/rebirth13.txt";
+        assert(Game::Save(world, path));
+        Game::World loaded;
+        bool damaged = false;
+        assert(Game::Load(loaded, damaged, path) && !damaged);
+        assert(loaded.player.ability == rolled && loaded.player.training == training);
     }
 
     void CheckEquipment()
@@ -272,7 +335,8 @@ namespace
 
 int main(int argc,char** argv)
 {
-    CheckGrowthAndRespawn();CheckFieldGrowth();CheckSaveMigration();CheckEquipment();
+    CheckGrowthAndRespawn();CheckWildlifeBlockedAtMarket();CheckFieldGrowth();CheckSaveMigration();CheckEquipment();
+    CheckRebirthAbility();
     if(argc>1)
     {
         Game::World actual;bool damaged=false;
@@ -285,5 +349,5 @@ int main(int argc,char** argv)
         for(const auto& enemy:actual.storyBattle.enemies)
             std::cout<<"migrated_story_enemy hp="<<enemy.health<<" max="<<enemy.maxHealth<<'\n';
     }
-    std::cout<<"Monster balance: initial/current/max growth, real hit counts, upgrade value, spawn snapshots, respawn, damage tiers and save migration passed\n";
+    std::cout<<"Monster balance: initial/current/max growth, real hit counts, upgrade value, spawn snapshots, respawn, damage tiers, save migration and rebirth ability passed\n";
 }

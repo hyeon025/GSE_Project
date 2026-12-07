@@ -148,6 +148,27 @@ void CheckLocationQuestTargets()
     world.npcs[0].met = true;
     assert(Story::FindQuestTarget(world, target) && Game::Distance(target, world.npcs[1].p) == 0);
 
+    world.time = 200;
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& successor = world.npcs[i];
+        successor.id = i + 1;
+        successor.met = false;
+        successor.life.village = i;
+        successor.home = Game::HouseEntrance(i, 0);
+        successor.p = {successor.home.x, successor.home.y - 5};
+        successor.life.activity = Society::Resting;
+        assert(Game::ResidentIndoors(world, successor));
+    }
+    const auto firstHome = Game::NightHome(world, world.npcs[0]);
+    world.player.p = {firstHome.x + 50, firstHome.y};
+    assert(Story::FindQuestTarget(world, target) && Game::Distance(target, firstHome) == 0);
+    world.npcs[1].life.activity = Society::Wandering;
+    assert(Story::FindQuestTarget(world, target) && Game::Distance(target, world.npcs[1].p) == 0);
+    world.npcs[0].met = true;
+    world.npcs[1].life.alive = false;
+    assert(!Story::FindQuestTarget(world, target));
+
     for (auto stage : {Story::Abelon, Story::FirstGrave, Story::Enoch, Story::Keeper, Story::EndingChoice})
     {
         world.story.stage = stage;

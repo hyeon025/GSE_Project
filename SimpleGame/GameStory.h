@@ -433,14 +433,26 @@ namespace Story
                 for (const auto& key : RuinKeys()) considerSite(key);
                 break;
             case Successors:
+            {
+                bool hasOutdoorSuccessor = false;
                 for (const auto& npc : w.npcs)
                 {
-                    if (npc.life.alive && npc.origin == 0 && !npc.met && !Game::ResidentIndoors(w, npc))
+                    if (!npc.life.alive || npc.origin != 0 || npc.met) continue;
+                    if (Game::ResidentIndoors(w, npc))
                     {
-                        consider(npc.p);
+                        if (!hasOutdoorSuccessor) consider(Game::NightHome(w, npc));
+                        continue;
                     }
+                    if (!hasOutdoorSuccessor)
+                    {
+                        // Prefer someone who can be spoken to now over a home marker.
+                        nearest = std::numeric_limits<double>::infinity();
+                        hasOutdoorSuccessor = true;
+                    }
+                    consider(npc.p);
                 }
                 break;
+            }
             case Child:
             case Truth:
                 if (w.story.childComplete) return false;
