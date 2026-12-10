@@ -157,7 +157,7 @@ namespace
         assert(Game::Save(old,L"x64/balance/legacy-source.txt"));
         std::ifstream input("x64/balance/legacy-source.txt");
         std::string text((std::istreambuf_iterator<char>(input)),{});
-        assert(text.find("GSE_WORLD 13\n")==0);
+        assert(text.find("GSE_WORLD 14\n")==0);
         const auto equipment = text.find("\nEQUIPMENT ");
         assert(equipment != std::string::npos);
         text.erase(equipment + 1);
@@ -197,8 +197,8 @@ namespace
         migrated.player.training[Game::Life] = 43;
         for(int reload=0;reload<3;++reload)
         {
-            assert(Game::Save(migrated,L"x64/balance/current13.txt"));
-            assert(Game::Load(migrated,damaged,L"x64/balance/current13.txt") && !damaged);
+            assert(Game::Save(migrated,L"x64/balance/current14.txt"));
+            assert(Game::Load(migrated,damaged,L"x64/balance/current14.txt") && !damaged);
             assert(migrated.player.training[Game::Matter] == Game::RelatedTrainingGain &&
                    migrated.player.training[Game::Life] == 43);
             assert(migrated.levelOne.enemies[0].health==health && migrated.levelOne.enemies[0].maxHealth==maximum);
@@ -314,10 +314,10 @@ namespace
         Wildlife::Update(world, .01, true);
         assert(Near(world.player.health, 100.f - 8.f * .85f));
 
-        assert(Game::Save(world, L"x64/balance/equipment13.txt"));
+        assert(Game::Save(world, L"x64/balance/equipment14.txt"));
         Game::World loaded;
         bool damaged = false;
-        assert(Game::Load(loaded, damaged, L"x64/balance/equipment13.txt") && !damaged);
+        assert(Game::Load(loaded, damaged, L"x64/balance/equipment14.txt") && !damaged);
         assert(loaded.player.inventory == world.player.inventory && loaded.society.gold == 200 - spent);
         assert(loaded.player.equipped == world.player.equipped);
         assert(Game::MoveEquippedToBag(loaded, EquipmentSlot::Armor, bagIndex(loaded.player, 0)));
@@ -331,12 +331,94 @@ namespace
         assert(!Game::OwnsEquipment(loaded.player, 7));
         assert(!Society::PlayerSellMarketEquipment(loaded, 0, 7));
     }
+
+    void CheckPotions()
+    {
+        using namespace Game;
+        static_assert(InventoryCapacity == 12 && LastEquipmentItem == 19 &&
+                      PotionItem == 20 && InventoryItemCount == PotionItem);
+        assert(EquipmentOffer(LastEquipmentItem));
+        assert(!EquipmentOffer(PotionItem) && !EquipmentOffer(-1) && !EquipmentOffer(PotionItem + 1));
+
+        World world;
+        Player& player = world.player;
+        player.wood = player.fragments = 1;
+        for (int i = 0; i < BagEquipmentCapacity; ++i) player.ownedEquipment[i] = true;
+        player.inventory = InventoryLayout(player);
+        const auto oldSlots = player.inventory;
+        assert(player.potions == 0 && !CanAddPotion(player));
+        assert(InventoryQuantity(player, -1) == 0 && InventoryQuantity(player, PotionItem + 1) == 0);
+
+        const auto path = L"x64/balance/potions14.txt";
+        assert(Save(world, path));
+        std::string legacy;
+        {
+            std::ifstream input(path);
+            legacy.assign(std::istreambuf_iterator<char>(input), {});
+        }
+        const auto potionSection = legacy.find("\nPOTIONS 1 0\n");
+        assert(potionSection != std::string::npos);
+        legacy.erase(potionSection + 1);
+        legacy.replace(0, legacy.find('\n'), "GSE_WORLD 13");
+        const auto legacyPath = L"x64/balance/potions-legacy13.txt";
+        { std::ofstream output(legacyPath); output << legacy; }
+
+        bool damaged = false;
+        assert(Load(world, damaged, legacyPath) && !damaged);
+        assert(player.potions == 0 && player.inventory == oldSlots);
+        assert(BagEquipmentCount(player) == 8 && !CanAddPotion(player));
+        player.wood = 0;
+        player.inventory = InventoryLayout(player);
+        assert(player.inventory[2] == 0 && !CanAddPotion(player));
+
+        assert(MoveBagEquipment(world, 4, EquipmentSlot::Weapon));
+        assert(CanAddPotion(player));
+        ++player.potions;
+        player.inventory = InventoryLayout(player);
+        assert(player.inventory[2] == PotionItem && player.inventory[4] == 0);
+        player.wood = 1;
+        player.inventory = InventoryLayout(player);
+        assert(std::find(player.inventory.begin(), player.inventory.end(), 0) == player.inventory.end());
+        assert(CanAddPotion(player));
+        ++player.potions;
+        assert(BagEquipmentCount(player) == 7 && InventoryQuantity(player, PotionItem) == 2);
+        assert(std::count(player.inventory.begin(), player.inventory.end(), PotionItem) == 1);
+        player.wood = 0;
+        player.inventory = InventoryLayout(player);
+        constexpr int freeSlot = 4;
+        assert(player.inventory[freeSlot] == 0);
+        assert(!CanAddEquipment(player, LastEquipmentItem));
+        const auto savedSlots = player.inventory;
+        assert(Save(world, path));
+        assert(Load(world, damaged, path) && !damaged);
+        assert(player.potions == 2 && player.inventory == savedSlots);
+        assert(EquippedItem(player, EquipmentSlot::Weapon) == FirstEquipmentItem);
+
+        float health = 100.f;
+        assert(!CanDrinkPotion(player, health, 100.f));
+        assert(DrinkPotion(player, health, 100.f) == 0.f && player.potions == 2);
+        health = 0.f;
+        assert(!CanDrinkPotion(player, health, 100.f));
+        assert(DrinkPotion(player, health, 100.f) == 0.f && player.potions == 2);
+        health = 10.f;
+        assert(CanDrinkPotion(player, health, 100.f));
+        assert(DrinkPotion(player, health, 100.f) == PotionHealing && health == 65.f);
+        assert(player.potions == 1 && player.inventory == savedSlots && player.health == 100.f);
+        assert(!MoveEquippedToBag(world, EquipmentSlot::Weapon, freeSlot));
+        assert(DrinkPotion(player, health, 100.f) == 35.f && health == 100.f);
+        assert(player.potions == 0 && player.inventory[2] == 0 && !world.dirty);
+        assert(!CanDrinkPotion(player, 50.f, 100.f));
+        assert(CanAddEquipment(player, LastEquipmentItem));
+        assert(MoveEquippedToBag(world, EquipmentSlot::Weapon, freeSlot));
+        assert(BagEquipmentCount(player) == 8 && !CanAddPotion(player));
+    }
 }
 
 int main(int argc,char** argv)
 {
     CheckGrowthAndRespawn();CheckWildlifeBlockedAtMarket();CheckFieldGrowth();CheckSaveMigration();CheckEquipment();
     CheckRebirthAbility();
+    CheckPotions();
     if(argc>1)
     {
         Game::World actual;bool damaged=false;
@@ -349,5 +431,5 @@ int main(int argc,char** argv)
         for(const auto& enemy:actual.storyBattle.enemies)
             std::cout<<"migrated_story_enemy hp="<<enemy.health<<" max="<<enemy.maxHealth<<'\n';
     }
-    std::cout<<"Monster balance: initial/current/max growth, real hit counts, upgrade value, spawn snapshots, respawn, damage tiers, save migration and rebirth ability passed\n";
+    std::cout<<"Monster balance: initial/current/max growth, real hit counts, upgrade value, spawn snapshots, respawn, damage tiers, save migration, rebirth ability and potions passed\n";
 }

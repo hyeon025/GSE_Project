@@ -111,7 +111,7 @@ enum Action
     DeathAccept,
     CastInnate,
     CastAdjacent,
-    UseBread = 12,
+    UseRecovery = 12,
     Repair = 20,
     Rest,
     PickHerb,
@@ -165,6 +165,7 @@ enum Action
     EquipmentShopOpen,
     VillageShopOpen,
     VillageShopMode,
+    BuyPotion,
     AvatarHairColor = 200,
     AvatarSkin = 220,
     AvatarHairShape = 240,
@@ -198,6 +199,7 @@ constexpr InventoryItem InventoryItems[] = {
     {L"\uae30\uc5b5 \ud30c\ud3b8", L"\uae30\uc5b5\uc774 \uae43\ub4e0 \uc81c\ub2e8\uc5d0 \ubc14\uce60 \uc218 \uc788\uc2b5\ub2c8\ub2e4."}
 };
 static_assert(sizeof(InventoryItems) / sizeof(InventoryItems[0]) == FirstEquipmentItem - 1, "Missing item metadata");
+constexpr int PotionPrice = 9;
 int g_InventorySlot = 0, g_InventoryDrag = -1;
 int g_ShopVillage = -1;
 EquipmentSlot g_ShopCategory = EquipmentSlot::Weapon;
@@ -212,14 +214,16 @@ const wchar_t* EquipmentSlotName(EquipmentSlot slot)
 
 const wchar_t* InventoryItemName(int item)
 {
+    if (item == PotionItem) return L"\ud68c\ubcf5 \ud3ec\uc158";
     const auto* offer = EquipmentOffer(item);
     return offer ? offer->name : InventoryItems[item - 1].name;
 }
 
 std::vector<int> MarketItems(EquipmentSlot slot)
 {
+    if (slot == EquipmentSlot::Count) return {PotionItem};
     std::vector<int> items;
-    for (int item = FirstEquipmentItem; item <= InventoryItemCount; ++item)
+    for (int item = FirstEquipmentItem; item <= LastEquipmentItem; ++item)
     {
         if (EquipmentOffer(item)->slot == slot) items.push_back(item);
     }
@@ -838,10 +842,11 @@ int NearbyHomeAction()
     return 0;
 }
 
-bool HoldingBread()
+int HeldRecoveryItem()
 {
-    return g_InventorySlot >= 0 && g_InventorySlot < InventoryColumns &&
-        g_World.player.inventory[g_InventorySlot] == BreadItem;
+    if (g_InventorySlot < 0 || g_InventorySlot >= InventoryColumns) return 0;
+    const int item = g_World.player.inventory[g_InventorySlot];
+    return item == BreadItem || item == PotionItem ? item : 0;
 }
 
 void BeginHomeSleep(bool collapsed)
@@ -916,7 +921,8 @@ void Act(int action)
             g_ShopVillage = -1;
             g_Buttons.clear();
         }
-        else if (action >= EquipmentCategoryFirst && action < EquipmentCategoryFirst + EquipmentSlotCount)
+        else if (action >= EquipmentCategoryFirst &&
+                 action < EquipmentCategoryFirst + EquipmentSlotCount + (g_ShopSelling ? 0 : 1))
         {
             g_ShopCategory = (EquipmentSlot)(action - EquipmentCategoryFirst);
             g_Buttons.clear();
@@ -924,7 +930,21 @@ void Act(int action)
         else if (action == VillageShopMode)
         {
             g_ShopSelling = !g_ShopSelling;
+            if (g_ShopSelling && g_ShopCategory == EquipmentSlot::Count) g_ShopCategory = EquipmentSlot::Weapon;
             g_Buttons.clear();
+        }
+        else if (action == BuyPotion && !g_ShopSelling && g_ShopCategory == EquipmentSlot::Count &&
+                 NearbyVillageShop(g_World) == g_ShopVillage && g_ShopVillage >= 0 &&
+                 g_World.society.gold >= PotionPrice && CanAddPotion(g_World.player))
+        {
+            g_World.society.gold -= PotionPrice;
+            auto& treasury = g_World.society.villages[g_ShopVillage].treasury;
+            treasury = std::min(1000000, treasury + PotionPrice);
+            ++g_World.player.potions;
+            g_World.player.inventory = InventoryLayout(g_World.player);
+            g_World.dirty = true;
+            g_Buttons.clear();
+            QueueWorldSave();
         }
         else if (!g_ShopSelling && action >= EquipmentBuyFirst && action < EquipmentBuyFirst + EquipmentItemCount)
         {
@@ -971,11 +991,13 @@ void Act(int action)
         }
         return;
     }
-    if (action == UseBread)
+    if (action == UseRecovery)
     {
         const bool encounter = InCombat();
-        if (!g_Focused || g_Dialog || g_Panel || !HoldingBread() ||
-            (!encounter && (NearbyHomeAction() || (!g_World.player.indoors && g_TargetKind >= 0))) ||
+        const int item = HeldRecoveryItem();
+        if (!g_Focused || g_Dialog || g_Panel || !item ||
+            (!encounter && (NearbyHomeAction() || NearbyVillageShop(g_World) >= 0 ||
+                            (!g_World.player.indoors && g_TargetKind >= 0))) ||
             (encounter && (g_LevelView->paused || CurrentLevel().judgementPending ||
                            CurrentLevel().phase != LevelOne::Fighting)))
         {
@@ -984,11 +1006,12 @@ void Act(int action)
         auto& player = g_World.player;
         auto& health = encounter ? CurrentLevel().health : player.health;
         const float maxHealth = encounter ? LevelOne::MaxHealth(CurrentLevel()) : 100.f;
-        const float restored = Game::EatBread(player, health, maxHealth);
+        const float restored = item == PotionItem ? DrinkPotion(player, health, maxHealth) :
+            EatBread(player, health, maxHealth);
         if (restored > 0)
         {
             g_World.dirty = true;
-            Notify(L"\ube75\uc744 \uba39\uc5b4 \uccb4\ub825\uc774 \ud68c\ubcf5\ub410\uc2b5\ub2c8\ub2e4.  +" +
+            Notify(std::wstring(InventoryItemName(item)) + L" \uc0ac\uc6a9 \ub7 \uccb4\ub825 +" +
                    std::to_wstring((int)std::ceil(restored)));
             QueueWorldSave();
         }
@@ -1834,6 +1857,11 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
             "............", "..111..111..", "..143..341..", "..143..341..",
             "..143..341..", "..143..341..", ".1343..3431.", ".1343..3431.",
             ".1221..1221.", ".1111..1111.", "............", "............"
+        },
+        {
+            "............", "....1111....", "....1221....", "....1111....",
+            "....1551....", "...155551...", "..15444551..", "..15434451..",
+            "..14333341..", "..14333341..", "...111111...", "............"
         }
     };
     static const Color palettes[][5] = {
@@ -1847,10 +1875,15 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
         {{.14f,.18f,.21f}, {.30f,.37f,.41f}, {.47f,.55f,.60f}, {.63f,.72f,.75f}, {.88f,.92f,.89f}},
         {{.14f,.18f,.21f}, {.29f,.36f,.41f}, {.44f,.51f,.56f}, {.63f,.70f,.74f}, {.83f,.89f,.90f}},
         {{.14f,.13f,.11f}, {.36f,.31f,.26f}, {.50f,.43f,.34f}, {.68f,.62f,.49f}, {.81f,.75f,.60f}},
-        {{.16f,.12f,.10f}, {.34f,.24f,.17f}, {.52f,.36f,.24f}, {.73f,.54f,.34f}, {.84f,.63f,.41f}}
+        {{.16f,.12f,.10f}, {.34f,.24f,.17f}, {.52f,.36f,.24f}, {.73f,.54f,.34f}, {.84f,.63f,.41f}},
+        {{.16f,.09f,.15f}, {.59f,.38f,.24f}, {.58f,.14f,.24f}, {.90f,.31f,.42f}, {.99f,.75f,.73f}}
     };
     static_assert(sizeof(sprites) / sizeof(sprites[0]) == sizeof(palettes) / sizeof(palettes[0]), "Missing palette");
-    if (slot >= 8)
+    if (slot + 1 == PotionItem)
+    {
+        slot = 11;
+    }
+    else if (slot >= 8)
     {
         constexpr int equipmentSprites[] = {5, 8, 7, 9, 10};
         slot = equipmentSprites[(int)EquipmentOffer(slot + 1)->slot];
@@ -1928,6 +1961,11 @@ void DrawInventoryTooltip(int item, float centerX, float bottom)
         const bool equipped = EquippedItem(g_World.player, offer->slot) == item;
         Text(x + 14, y + 58, equipped ? L"\uac00\ubc29\uc73c\ub85c \ub4dc\ub798\uadf8\ud574 \ud574\uc81c" : L"\uc7a5\ube44 \uce78\uc5d0 \ub4dc\ub798\uadf8\ud574 \ucc29\uc6a9", g_Muted, 13);
     }
+    else if (item == PotionItem)
+    {
+        Wrap(x + 14, y + 35, width - 28, L"\ud035\uc2ac\ub86f\uc5d0\uc11c E\ub85c \ub9c8\uc2dc\uba74 \uccb4\ub825\uc744 \ucd5c\ub300 " +
+             std::to_wstring((int)PotionHealing) + L" \ud68c\ubcf5\ud569\ub2c8\ub2e4.", g_Ink, 14);
+    }
     else
     {
         Wrap(x + 14, y + 35, width - 28, InventoryItems[item - 1].description, g_Ink, 14);
@@ -1951,14 +1989,21 @@ void DrawInventoryHotbar(float footerHeight)
         const float center = x + hovered * step + size * .5f;
         g_HoverTooltip = [=] { DrawInventoryTooltip(item, center, y - 7); };
     }
-    else if (!g_Panel && !g_Dialog && g_SleepTimer <= 0 && HoldingBread() &&
-             (InCombat() ? CanEatBread(g_World.player, CurrentLevel().health, LevelOne::MaxHealth(CurrentLevel())) :
-                           CanEatBread(g_World.player, g_World.player.health, 100.f)) &&
+    const int item = HeldRecoveryItem();
+    if (hovered < 0 && !g_Panel && !g_Dialog && g_SleepTimer <= 0 && item &&
              (InCombat() || (!NearbyHomeAction() && NearbyVillageShop(g_World) < 0 &&
                              (g_World.player.indoors || g_TargetKind < 0))))
     {
-        PaperPanel(UiWidth() * .5f - 52, y - 28, 104, 24);
-        Text(UiWidth() * .5f - 39, y - 25, L"E  \ube75 \uba39\uae30", g_Ink, 13);
+        const float health = InCombat() ? CurrentLevel().health : g_World.player.health;
+        const float maxHealth = InCombat() ? LevelOne::MaxHealth(CurrentLevel()) : 100.f;
+        const bool usable = item == PotionItem ? CanDrinkPotion(g_World.player, health, maxHealth) :
+            CanEatBread(g_World.player, health, maxHealth);
+        if (usable)
+        {
+            PaperPanel(UiWidth() * .5f - 62, y - 28, 124, 24);
+            Text(UiWidth() * .5f - 49, y - 25,
+                 item == PotionItem ? L"E  \ud3ec\uc158 \ub9c8\uc2dc\uae30" : L"E  \ube75 \uba39\uae30", g_Ink, 13);
+        }
     }
 }
 
@@ -2076,38 +2121,49 @@ void DrawEquipmentShop(const Npc* merchant)
     }
     else
     {
-        for (int i = 0; i < EquipmentSlotCount; ++i)
+        const int tabs = EquipmentSlotCount + (selling ? 0 : 1);
+        const float step = (width - 48) / tabs;
+        for (int i = 0; i < tabs; ++i)
         {
             const auto slot = (EquipmentSlot)i;
-            const float left = x + 24 + 119 * i;
-            AddButton(left, y + 59, 112, 31, EquipmentSlotName(slot), EquipmentCategoryFirst + i,
+            const float left = x + 24 + step * i;
+            AddButton(left, y + 59, step - 6, 31, slot == EquipmentSlot::Count ? L"\ud3ec\uc158" : EquipmentSlotName(slot),
+                      EquipmentCategoryFirst + i,
                       slot != g_ShopCategory);
             if (slot == g_ShopCategory)
             {
-                Line(left + 10, y + 88, left + 102, y + 88, 2, g_Accent);
+                Line(left + 10, y + 88, left + step - 16, y + 88, 2, g_Accent);
             }
         }
     }
     for (size_t i = 0; i < items.size(); ++i)
     {
         const int item = items[i];
-        const auto& offer = *EquipmentOffer(item);
+        const auto* offer = EquipmentOffer(item);
         const int price = merchant ? Society::MerchantEquipmentPrice(item) :
-            selling ? Society::MarketEquipmentSalePrice(item) : offer.price;
+            selling ? Society::MarketEquipmentSalePrice(item) : offer ? offer->price : PotionPrice;
         const float left = x + 24 + (i % 2) * (cardWidth + 12);
         const float top = y + 105 + (i / 2) * (cardHeight + 10);
         PixelUi::Panel(*g_Renderer, g_UiScale, left, top, cardWidth, cardHeight,
                        PixelUi::Inset(), PixelUi::Edge(), 7);
         DrawInventoryIcon(item - 1, left + 13, top + 13, 48, 1.f);
         Text(left + 74, top + 13, InventoryItemName(item), g_Ink, 17);
-        Text(left + 74, top + 39, EquipmentBonus(item), g_Muted, 14);
+        Text(left + 74, top + 39, offer ? EquipmentBonus(item) :
+             L"\uccb4\ub825 \ud68c\ubcf5 +" + std::to_wstring((int)PotionHealing), g_Muted, 14);
         Text(left + 16, top + 79, L"\uc740\ud654 " + std::to_wstring(price), PixelUi::Gold(), 15);
         const bool owned = OwnsEquipment(g_World.player, item);
-        if (selling)
+        if (item == PotionItem)
+        {
+            AddButton(left + 164, top + 71, 112, 32,
+                      g_World.society.gold < price ? L"\uc740\ud654 \ubd80\uc871" :
+                      CanAddPotion(g_World.player) ? L"\uad6c\ub9e4" : L"\uac00\ubc29 \ubd80\uc871",
+                      BuyPotion, g_World.society.gold >= price && CanAddPotion(g_World.player));
+        }
+        else if (selling)
         {
             const bool available = Society::CanSellMarketEquipment(g_World, g_ShopVillage, item);
             const wchar_t* label = !owned ? L"\ubbf8\ubcf4\uc720" :
-                EquippedItem(g_World.player, offer.slot) == item ? L"\ucc29\uc6a9 \uc911" :
+                EquippedItem(g_World.player, offer->slot) == item ? L"\ucc29\uc6a9 \uc911" :
                 available ? L"\ud310\ub9e4" : L"\uac70\ub798 \ubd88\uac00";
             AddButton(left + 164, top + 71, 112, 32, label,
                       EquipmentSellFirst + item - FirstEquipmentItem, available);
@@ -3902,7 +3958,8 @@ void KeyDown(unsigned char key, int, int)
             const size_t index = key - '1';
             if (index < items.size() && !g_ShopSelling)
             {
-                Act(EquipmentBuyFirst + items[index] - FirstEquipmentItem);
+                const int item = items[index];
+                Act(item == PotionItem ? BuyPotion : EquipmentBuyFirst + item - FirstEquipmentItem);
             }
         }
         return;
@@ -3913,9 +3970,9 @@ void KeyDown(unsigned char key, int, int)
         {
             LevelCommand(LevelOneView::TogglePause);
         }
-        else if (key == 'e' && HoldingBread())
+        else if (key == 'e' && HeldRecoveryItem())
         {
-            Act(UseBread);
+            Act(UseRecovery);
         }
         return;
     }
@@ -3969,9 +4026,9 @@ void KeyDown(unsigned char key, int, int)
         {
             Act(Open);
         }
-        else if (HoldingBread())
+        else if (HeldRecoveryItem())
         {
-            Act(UseBread);
+            Act(UseRecovery);
         }
         return;
     }

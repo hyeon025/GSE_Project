@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <map>
 #include <random>
 #include <set>
@@ -171,9 +172,11 @@ namespace Game
     constexpr int InventoryColumns = 4, InventoryRows = 3;
     constexpr int InventoryCapacity = InventoryColumns * InventoryRows;
     constexpr int BreadItem = 1;
-    constexpr int FirstEquipmentItem = 5, EquipmentItemCount = 15;
+    constexpr int FirstEquipmentItem = 5, LastEquipmentItem = 19;
+    constexpr int EquipmentItemCount = LastEquipmentItem - FirstEquipmentItem + 1;
     constexpr int LegacyEquipmentItemCount = 4;
-    constexpr int InventoryItemCount = FirstEquipmentItem + EquipmentItemCount - 1;
+    constexpr int PotionItem = 20;
+    constexpr int InventoryItemCount = PotionItem;
     constexpr int BagEquipmentCapacity = InventoryCapacity - (FirstEquipmentItem - BreadItem);
 
     enum class EquipmentSlot { Weapon, Helmet, Armor, Legs, Boots, Count };
@@ -207,7 +210,7 @@ namespace Game
             {48, 30, EquipmentSlot::Weapon, L"\uac15\ucca0 \uc7a5\uad81"},
             {52, 16, EquipmentSlot::Armor, L"\uac15\ucca0 \uac11\uc637"},
         };
-        return item >= FirstEquipmentItem && item <= InventoryItemCount ? &offers[item - FirstEquipmentItem] : nullptr;
+        return item >= FirstEquipmentItem && item <= LastEquipmentItem ? &offers[item - FirstEquipmentItem] : nullptr;
     }
 
     struct Player
@@ -217,6 +220,7 @@ namespace Game
         float health = 100, stamina = 100;
         PlayerSprint sprint;
         int bread = 3, herbs = 1, wood = 0, fragments = 0;
+        int potions = 0;
         int spouseId = 0;
         bool indoors = false;
         Vec roomPosition;
@@ -269,6 +273,7 @@ namespace Game
         {
             return player.*quantities[item - BreadItem];
         }
+        if (item == PotionItem) return player.potions;
         return OwnsEquipment(player, item) && EquippedItem(player, EquipmentOffer(item)->slot) != item;
     }
 
@@ -301,16 +306,29 @@ namespace Game
     inline int BagEquipmentCount(const Player& player)
     {
         int count = 0;
-        for (int item = FirstEquipmentItem; item <= InventoryItemCount; ++item)
+        for (int item = FirstEquipmentItem; item <= LastEquipmentItem; ++item)
         {
             count += InventoryQuantity(player, item);
         }
         return count;
     }
 
+    inline int BagEquipmentLimit(const Player& player)
+    {
+        return BagEquipmentCapacity - (player.potions > 0 ? 1 : 0);
+    }
+
+    inline bool CanAddPotion(const Player& player)
+    {
+        if (player.potions > 0) return player.potions < (std::numeric_limits<int>::max)();
+        if (BagEquipmentCount(player) >= BagEquipmentCapacity) return false;
+        const auto slots = InventoryLayout(player);
+        return std::find(slots.begin(), slots.end(), 0) != slots.end();
+    }
+
     inline bool CanAddEquipment(const Player& player, int item)
     {
-        if (!EquipmentOffer(item) || OwnsEquipment(player, item) || BagEquipmentCount(player) >= BagEquipmentCapacity)
+        if (!EquipmentOffer(item) || OwnsEquipment(player, item) || BagEquipmentCount(player) >= BagEquipmentLimit(player))
         {
             return false;
         }
@@ -363,6 +381,22 @@ namespace Game
         const float restored = std::min(BreadHealing, maxHealth - health);
         --player.bread;
         health += restored;
+        return restored;
+    }
+
+    constexpr float PotionHealing = 55.f;
+
+    inline bool CanDrinkPotion(const Player& player, float health, float maxHealth)
+    {
+        return player.potions > 0 && std::isfinite(maxHealth) && health > 0 && health < maxHealth;
+    }
+
+    inline float DrinkPotion(Player& player, float& health, float maxHealth)
+    {
+        if (!CanDrinkPotion(player, health, maxHealth)) return 0.f;
+        const float restored = std::min(PotionHealing, maxHealth - health);
+        health += restored;
+        if (--player.potions == 0) player.inventory = InventoryLayout(player);
         return restored;
     }
 
@@ -452,7 +486,7 @@ namespace Game
         {
             return MoveBagEquipment(w, bagIndex, slot);
         }
-        if (BagEquipmentCount(player) >= BagEquipmentCapacity)
+        if (BagEquipmentCount(player) >= BagEquipmentLimit(player))
         {
             return false;
         }
@@ -1385,7 +1419,7 @@ namespace Game
             return false;
         }
         const Player& p = w.player;
-        f << std::setprecision(17) << "GSE_WORLD 13\n" << w.time << ' ' << w.deaths << '\n';
+        f << std::setprecision(17) << "GSE_WORLD 14\n" << w.time << ' ' << w.deaths << '\n';
         f << p.p.x << ' ' << p.p.y << ' ' << p.checkpoint.x << ' ' << p.checkpoint.y << ' ' << p.health << ' '
           << p.stamina << ' ' << p.bread << ' ' << p.herbs << ' ' << p.wood << ' ' << p.fragments << ' '
           << (int)p.ability << ' ' << p.exploration << '\n';
@@ -1452,6 +1486,7 @@ namespace Game
         for (bool owned : p.ownedEquipment) f << ' ' << owned;
         for (int item : p.equipped) f << ' ' << item;
         f << '\n';
+        f << "POTIONS 1 " << p.potions << '\n';
         f.flush();
         bool ok = f.good();
         f.close();
@@ -1509,12 +1544,7 @@ namespace Game
                 return false;
             }
         }
-        if (!legacy && (BagEquipmentCount(player) > BagEquipmentCapacity || player.inventory != InventoryLayout(player)))
-        {
-            return false;
-        }
-        in >> std::ws;
-        return in.eof() && !in.bad();
+        return true;
     }
 
     inline bool Load(World& w, bool& damaged, const std::wstring& sourcePath = L"")
@@ -1536,7 +1566,7 @@ namespace Game
         Player& p = result.player;
         std::string magic;
         int version = 0, ability = 0;
-        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 13)
+        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 14)
         {
             return false;
         }
@@ -1749,7 +1779,7 @@ namespace Game
         {
             int layoutVersion = 0;
             if (!(f >> layoutVersion) || layoutVersion != 1) return false;
-            const int maxItem = version >= 13 ? InventoryItemCount :
+            const int maxItem = version >= 14 ? InventoryItemCount : version == 13 ? LastEquipmentItem :
                 FirstEquipmentItem + (version == 12 ? LegacyEquipmentItemCount : 0) - 1;
             for (int& item : p.inventory)
             {
@@ -1784,7 +1814,25 @@ namespace Game
             else if (version >= 12) return false;
         }
         else if (version >= 12) return false;
-        if (version >= 12 && !ReadEquipment(f, p, version)) return false;
+        if (version >= 12)
+        {
+            if (!ReadEquipment(f, p, version)) return false;
+            if (version >= 14)
+            {
+                int potionVersion = 0;
+                if (!(f >> section >> potionVersion >> p.potions) ||
+                    section != "POTIONS" || potionVersion != 1 || p.potions < 0)
+                {
+                    return false;
+                }
+            }
+            if (version >= 13 && (BagEquipmentCount(p) > BagEquipmentLimit(p) || p.inventory != InventoryLayout(p)))
+            {
+                return false;
+            }
+            f >> std::ws;
+            if (!f.eof() || f.bad()) return false;
+        }
         if (version < 13) p.inventory = InventoryLayout(p);
         // Older saves preserve the actual relationship; derived training trust must agree with it.
         for (auto& n : result.npcs) n.trust = std::min(3, std::max(0, n.relationship / 25));
