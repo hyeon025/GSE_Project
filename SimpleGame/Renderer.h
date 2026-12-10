@@ -131,6 +131,7 @@ public:
     void Rect(float x, float y, float width, float height, Color color);
     void Ellipse(float x, float y, float rx, float ry, Color center, Color edge);
     void Line(float ax, float ay, float bx, float by, float width, Color color);
+    void ProjectileGlow(float tailX, float tailY, float headX, float headY, float haloRadius, Color tint);
     void Text(float x, float y, const std::wstring& text, Color color, int size = 16);
     GLuint LoadImage(const std::wstring& path);
     void Image(GLuint texture, float x, float y, float width, float height);

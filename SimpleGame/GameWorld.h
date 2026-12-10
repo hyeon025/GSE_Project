@@ -15,6 +15,7 @@
 #include "StoryState.h"
 #include "SocietyState.h"
 #include "CharacterMotion.h"
+#include "IsometricView.h"
 #include "PlayerProfile.h"
 #include "PlayerSprint.h"
 #include "Affinity.h"
@@ -116,6 +117,14 @@ namespace Game
         bool trained = false;
     };
 
+    struct WildlifeReaction
+    {
+        Vec away, fleeGoal;
+        double knockbackRemaining = 0, fleeRemaining = 0;
+
+        bool Active() const { return knockbackRemaining > 0 || fleeRemaining > 0; }
+    };
+
     struct Npc
     {
         Affinity::Memory affinity;
@@ -132,6 +141,10 @@ namespace Game
         bool met = false, saved = false, changed = false, freeWill = false;
         bool followingPlayer = false;
         bool returningHome = false;
+        WildlifeReaction wildlifeReaction; // Session-local, omitted from saves.
+        // Session-local ranged combat state.
+        float monsterShotCooldown = 0, monsterShotAnimation = 0;
+        Vec monsterShotAim;
 
         std::wstring Name() const
         {
@@ -151,7 +164,7 @@ namespace Game
         bool chasing = false, moving = false;
         float yaw = 0;
         // Session-local pursuit state.
-        Vec pursuitGoal;
+        Vec pursuitGoal, chaseProgressAnchor;
         double blockedChaseTime = 0, chaseRetry = 0;
     };
 
@@ -353,6 +366,11 @@ namespace Game
         return restored;
     }
 
+    struct WorldProjectile : LevelOne::Projectile
+    {
+        int ownerNpcId = 0; // Zero identifies a player shot.
+    };
+
     struct World
     {
         Player player;
@@ -368,7 +386,7 @@ namespace Game
         std::vector<Animal> wildlife;
         bool wildlifeInitialized = false;
         double wildlifePlayerCooldown = 0;
-        std::vector<LevelOne::Projectile> worldShots;
+        std::vector<WorldProjectile> worldShots;
         float worldShotTimer = 0, worldAttackAnimation = 0;
         Vec worldAttackAim;
         std::vector<int> events;
@@ -545,7 +563,7 @@ namespace Game
 
     constexpr double SiteChunkSize = 320;
 
-    inline Site GetSite(int cx, int cy)
+    inline Site RawSite(int cx, int cy)
     {
         unsigned h = Hash(cx, cy, 91);
         Site s;
@@ -604,20 +622,6 @@ namespace Game
     {
         auto i = w.states.find(key);
         return i == w.states.end() ? SiteState() : i->second;
-    }
-
-    inline std::vector<Site> Sites(Vec p, int radius)
-    {
-        std::vector<Site> result;
-        int cx = Chunk(p.x), cy = Chunk(p.y);
-        for (int y = cy - radius; y <= cy + radius; ++y)
-        {
-            for (int x = cx - radius; x <= cx + radius; ++x)
-            {
-                result.push_back(GetSite(x, y));
-            }
-        }
-        return result;
     }
 
     inline Vec VillageCenter(int index)
@@ -881,7 +885,7 @@ namespace Game
                     {
                         for (int x = cx - 1; x <= cx + 1; ++x)
                         {
-                            clear = clear && Distance(GetSite(x, y).p, prop.position) >= 70;
+                            clear = clear && Distance(RawSite(x, y).p, prop.position) >= 70;
                         }
                     }
                     if (clear)
@@ -893,6 +897,140 @@ namespace Game
             return result;
         }();
         return layouts[village];
+    }
+
+    inline bool SiteHasClearance(Vec p)
+    {
+        constexpr double margin = 12;
+        // At the scene's 20 units/m, cottage and smithy roofs reach about 104 units.
+        // Cover their overhangs and the legacy fallback roof at the market.
+        constexpr double houseWidth = 44, houseDepth = 43, houseHeight = 104;
+        const auto roofRay = IsometricView::GroundFromScreen({0, -IsometricView::HeightScale});
+        const auto behindBuilding = [&](Vec center, double halfWidth, double halfDepth, double height)
+        {
+            const double dx = p.x - center.x, dy = p.y - center.y;
+            halfWidth += margin;
+            halfDepth += margin;
+            // Sweep the padded footprint along the roof's ground projection.
+            const double enter = std::max({0.0, (dx - halfWidth) / roofRay.x, (dy - halfDepth) / roofRay.y});
+            const double exit = std::min({height, (dx + halfWidth) / roofRay.x, (dy + halfDepth) / roofRay.y});
+            return enter <= exit;
+        };
+        if (behindBuilding(PlayerHouseCenter(), houseWidth, houseDepth, houseHeight))
+        {
+            return false;
+        }
+
+        const double villageExtent = 3.5 * HouseSpacing + houseWidth + margin + houseHeight * roofRay.y;
+        for (int v = 0; v < Society::VillageCount; ++v)
+        {
+            const Vec center = VillageCenter(v);
+            if (std::abs(p.x - center.x) > villageExtent || std::abs(p.y - center.y) > villageExtent)
+            {
+                continue;
+            }
+            for (int lot = 0; lot < Society::HousingCapacity; ++lot)
+            {
+                if (behindBuilding(HousePosition(v, lot), houseWidth, houseDepth, houseHeight))
+                {
+                    return false;
+                }
+            }
+            for (int b = 0; b < 3; ++b)
+            {
+                const auto building = VillageBuilding(v, b);
+                if (b == 2 ? behindBuilding(building, 29, 27, 95)
+                           : behindBuilding(building, houseWidth, houseDepth, houseHeight))
+                {
+                    return false;
+                }
+            }
+            if (std::abs(p.x - center.x) < 280 && std::abs(p.y - center.y) < 280)
+            {
+                for (const auto& prop : VillageProps(v))
+                {
+                    if (std::abs(p.x - prop.position.x) < prop.halfWidth + margin &&
+                        std::abs(p.y - prop.position.y) < prop.halfDepth + margin)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    inline Vec ResolveSitePosition(Vec raw)
+    {
+        if (SiteHasClearance(raw))
+        {
+            return raw;
+        }
+        static const auto offsets = []
+        {
+            // Search nearest first on a 16-unit grid, within 128 units of the raw position.
+            constexpr int radius = 8;
+            std::vector<Key> result;
+            for (int y = -radius; y <= radius; ++y)
+            {
+                for (int x = -radius; x <= radius; ++x)
+                {
+                    if ((x || y) && x * x + y * y <= radius * radius)
+                    {
+                        result.emplace_back(x, y);
+                    }
+                }
+            }
+            const auto squared = [](Key offset)
+            {
+                return offset.first * offset.first + offset.second * offset.second;
+            };
+            std::stable_sort(result.begin(), result.end(), [&](Key a, Key b) { return squared(a) < squared(b); });
+            return result;
+        }();
+        for (const auto& offset : offsets)
+        {
+            const Vec candidate(raw.x + 16 * offset.first, raw.y + 16 * offset.second);
+            if (SiteHasClearance(candidate))
+            {
+                return candidate;
+            }
+        }
+        return raw;
+    }
+
+    inline Site GetSite(int cx, int cy)
+    {
+        // ObstacleUncached uses these positions to clear the surrounding wilderness scenery.
+        // Resolve only against fixed scenery so that neither Walkable nor Obstacle is needed here.
+        struct Entry
+        {
+            Site site{};
+            bool valid = false;
+        };
+        static thread_local std::array<Entry, 1024> cache;
+        auto& entry = cache[Hash(cx, cy, 173) % cache.size()];
+        if (!entry.valid || entry.site.key != Key(cx, cy))
+        {
+            entry.site = RawSite(cx, cy);
+            entry.site.p = ResolveSitePosition(entry.site.p);
+            entry.valid = true;
+        }
+        return entry.site;
+    }
+
+    inline std::vector<Site> Sites(Vec p, int radius)
+    {
+        std::vector<Site> result;
+        int cx = Chunk(p.x), cy = Chunk(p.y);
+        for (int y = cy - radius; y <= cy + radius; ++y)
+        {
+            for (int x = cx - radius; x <= cx + radius; ++x)
+            {
+                result.push_back(GetSite(x, y));
+            }
+        }
+        return result;
     }
 
     inline bool ObstacleUncached(int tx, int ty)

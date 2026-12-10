@@ -34,9 +34,53 @@ void CheckEnemyFacing()
     assert(attackFacing.x == -1 && attackFacing.y == 0);
 }
 
+void CheckStationaryEnemyDoesNotTurn()
+{
+    LevelOne::Session level;
+    level.p = {48, 0};
+    level.shotTimer = level.spawnTimer = 10;
+    level.blocked.fill(1);
+    const LevelOne::Point center(-96, 0);
+    level.blocked[LevelOne::CellOf(center)] = 0;
+    level.blocked[LevelOne::CellOf(level.p)] = 0;
+    LevelOne::SpawnEnemy(level, LevelOne::Raider, {center.x + .3, center.y});
+    auto& enemy = level.enemies.front();
+    enemy.spawnTime = 0;
+    LevelOne::Update(level, .05f, {}, false);
+    const auto heading = LevelOne::EnemyFacing(level, enemy);
+    assert(LevelOne::Distance(enemy.p, center) < .0001);
+    assert(heading.x == -1 && heading.y == 0);
+    for (int i = 0; i < 10; ++i)
+    {
+        LevelOne::Update(level, .05f, {}, false);
+        assert(LevelOne::Distance(enemy.p, center) < .0001);
+        assert(LevelOne::Distance(LevelOne::EnemyFacing(level, enemy), heading) == 0);
+    }
+}
+
+void CheckEnemyApproachesPlayerNearWall()
+{
+    LevelOne::Session level;
+    level.p = {23, -13};
+    level.blocked[LevelOne::CellOf({0, -48})] = 1;
+    level.shotTimer = level.spawnTimer = 10;
+    LevelOne::SpawnEnemy(level, LevelOne::Raider, {.2, 0});
+    auto& enemy = level.enemies.front();
+    enemy.spawnTime = 0;
+    assert(LevelOne::Walkable(level, level.p, 10) && !LevelOne::Walkable(level, level.p, 12));
+    for (int i = 0; i < 30; ++i)
+    {
+        LevelOne::Update(level, .05f, {}, false);
+    }
+    assert(LevelOne::Distance(enemy.p, level.p) < 23);
+    assert(LevelOne::Walkable(level, enemy.p, 12) && level.health < 100);
+}
+
 int main()
 {
     CheckEnemyFacing();
+    CheckStationaryEnemyDoesNotTurn();
+    CheckEnemyApproachesPlayerNearWall();
     for (int species = 0; species < 6; ++species)
     {
         Game::World w;

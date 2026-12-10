@@ -35,8 +35,53 @@ void Check(Game::Vec p)
     assert(Game::Road(p) == reference);
 }
 
+void CheckSitePlacement()
+{
+    const auto house = Game::HousePosition(0, 0);
+    const auto roof = IsometricView::GroundFromScreen({0, -95 * IsometricView::HeightScale});
+    const Game::Vec underRoof(house.x + roof.x, house.y + roof.y);
+    assert(Game::Walkable(underRoof));
+    assert(!Game::SiteHasClearance(underRoof));
+    assert(Game::SiteHasClearance(Game::ResolveSitePosition(underRoof)));
+    assert(!Game::SiteHasClearance(Game::PlayerHouseCenter()));
+    assert(!Game::SiteHasClearance(Game::VillageBuilding(0, 2)));
+
+    std::array<bool, 6> relocated{};
+    // Cover every village and its outward-facing roofs, plus surrounding wilderness.
+    for (int y = -9; y <= 9; ++y)
+    {
+        for (int x = -9; x <= 9; ++x)
+        {
+            const auto raw = Game::RawSite(x, y);
+            const auto site = Game::GetSite(x, y);
+            assert(site.key == raw.key && site.kind == raw.kind && site.ability == raw.ability);
+            assert(Game::Walkable(site.p) && Game::SiteHasClearance(site.p));
+            const double moved = Game::Distance(site.p, raw.p);
+            assert(moved <= 128);
+            if (Game::SiteHasClearance(raw.p))
+            {
+                assert(moved == 0);
+            }
+            else
+            {
+                assert(moved > 0);
+                relocated[site.kind] = true;
+            }
+        }
+    }
+    assert(relocated[Game::Wounded] && relocated[Game::Herb]);
+
+    // The starter camp is already clear, and enumeration uses the same positions as lookup.
+    assert(Game::Distance(Game::GetSite(0, 0).p, {55, 55}) == 0);
+    for (const auto& site : Game::Sites({}, 3))
+    {
+        assert(Game::Distance(site.p, Game::GetSite(site.key.first, site.key.second).p) == 0);
+    }
+}
+
 int main()
 {
+    CheckSitePlacement();
     // Distant coordinates and dense settlement/link/minimap samples.
     for (int y = -3000; y <= 3000; y += 29)
         for (int x = -3000; x <= 3000; x += 31)
@@ -66,5 +111,5 @@ int main()
                     Check({c.x + (b.x - c.x) * alpha + offset, c.y + (b.y - c.y) * alpha});
         }
     }
-    std::cout << "Road sampling tests passed: exact equivalence across grid, boundaries, links and minimap samples\n";
+    std::cout << "Road sampling and site placement tests passed\n";
 }

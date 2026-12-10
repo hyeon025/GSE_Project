@@ -109,6 +109,7 @@ namespace LevelOne
         int attack = 0;
         Point aim;
         Point movementDirection; // Derived from the last simulation step.
+        Point facingDirection; // Last committed heading, even while standing still.
         double walkDistance = 0;
         float areaRecovery = 0;
     };
@@ -403,17 +404,22 @@ namespace LevelOne
         float equipmentDamageTakenMultiplier = 1.f;
     };
 
-    inline Point EnemyFacing(const Session& s, const Enemy& enemy)
+    inline Point EnemyFacing(const Session&, const Enemy& enemy)
     {
         if (enemy.windup > 0 || enemy.areaRecovery > 0)
         {
-            return Direction(enemy.p, enemy.aim);
+            const Point aim = Direction(enemy.p, enemy.aim);
+            if (aim.x != 0 || aim.y != 0)
+            {
+                return aim;
+            }
         }
         if (enemy.movementDirection.x != 0 || enemy.movementDirection.y != 0)
         {
             return enemy.movementDirection;
         }
-        return Direction(enemy.p, s.p);
+        return enemy.facingDirection.x != 0 || enemy.facingDirection.y != 0 ?
+            enemy.facingDirection : Point(0, 1);
     }
 
     inline float MaxHealth(const Session& s)
@@ -725,20 +731,44 @@ namespace LevelOne
         {
             return p;
         }
-        int best = at;
-        for (int next : {at - 1, at + 1, at - MapSize, at + MapSize})
+        const int x = at % MapSize, y = at / MapSize;
+        const int currentDistance = s.flow[at] >= 0 ? s.flow[at] : CellCount;
+        int bestDistance = currentDistance;
+        Point goal = CenterOf(x, y);
+        const int dx[] = {-1, 1, 0, 0}, dy[] = {0, 0, -1, 1};
+        for (int i = 0; i < 4; ++i)
         {
-            if (next >= 0 && next < CellCount && s.flow[next] >= 0 && (s.flow[best] < 0 || s.flow[next] < s.flow[best]))
+            const int nx = x + dx[i], ny = y + dy[i];
+            if (nx < 0 || nx >= MapSize || ny < 0 || ny >= MapSize) continue;
+            const int distance = s.flow[ny * MapSize + nx];
+            if (distance < 0 || distance >= bestDistance) continue;
+            const Point candidate = CenterOf(nx, ny);
+            if (ClearPath(s, p, candidate, radius))
             {
-                best = next;
+                bestDistance = distance;
+                goal = candidate;
             }
         }
-        Point next = CenterOf(best % MapSize, best / MapSize);
-        if (!ClearPath(s, p, next, radius))
+        if (bestDistance == currentDistance && Distance(p, s.p) <= CellSize)
         {
-            return CenterOf(at % MapSize, at / MapSize);
+            // The player's smaller collision radius can fit closer to a wall.
+            // Find a nearby point with room for this enemy and a clear line to the player.
+            double closest = CellSize * 2;
+            for (int yOffset : {-12, 0, 12})
+            {
+                for (int xOffset : {-12, 0, 12})
+                {
+                    const Point approach(s.p.x + xOffset, s.p.y + yOffset);
+                    const double distance = Distance(p, approach);
+                    if (distance < closest && ClearPath(s, approach, s.p) && ClearPath(s, p, approach, radius))
+                    {
+                        closest = distance;
+                        goal = approach;
+                    }
+                }
+            }
         }
-        return next;
+        return goal;
     }
 
     inline void AddXp(Session& s, int amount)
@@ -784,6 +814,7 @@ namespace LevelOne
         enemy.id = s.nextEnemyId++;
         enemy.kind = kind;
         enemy.p = p;
+        enemy.facingDirection = Direction(p, s.p);
         enemy.maxHealth = EnemyMaxHealth(s, kind);
         enemy.health = enemy.maxHealth;
         enemy.attackTimer = kind == Boss ? 2.5f : 1.5f;
@@ -1226,13 +1257,16 @@ namespace LevelOne
                             enemy.aim = s.memories[(int)(s.elapsed / 4) % s.memories.size()];
                         }
                     }
+                    const Point aimDirection = Direction(enemy.p, enemy.aim);
+                    if (aimDirection.x != 0 || aimDirection.y != 0) enemy.facingDirection = aimDirection;
                     enemy.windup =
                         enemy.kind == Boss ? BossWindup(CurrentBossPattern(enemy, s.encounter, s.phaseTwo)) : .75f;
                 }
                 else if (enemy.kind != Archer || d > 190 || !ClearPath(s, enemy.p, s.p))
                 {
                     float radius = enemy.kind == Boss ? 20.0f : 12.0f;
-                    Point direction = Direction(enemy.p, ChasePoint(s, enemy.p, radius));
+                    const Point goal = ChasePoint(s, enemy.p, radius);
+                    const Point direction = Direction(enemy.p, goal);
                     float speed = enemy.kind == Boss     ? (s.phaseTwo ? bossTuning.enragedWalkSpeed : bossTuning.walkSpeed)
                                   : enemy.kind == Runner ? 66.0f
                                   : enemy.kind == Archer ? 35.0f
@@ -1240,8 +1274,13 @@ namespace LevelOne
                     if (d > radius + 8)
                     {
                         const Point previous = enemy.p;
-                        Move(s, enemy.p, Point(direction.x * speed * dt, direction.y * speed * dt), radius);
+                        const double step = std::min((double)speed * dt, Distance(previous, goal));
+                        Move(s, enemy.p, Point(direction.x * step, direction.y * step), radius);
                         enemy.movementDirection = Direction(previous, enemy.p);
+                        if (enemy.movementDirection.x != 0 || enemy.movementDirection.y != 0)
+                        {
+                            enemy.facingDirection = enemy.movementDirection;
+                        }
                         if (enemy.kind == Boss)
                         {
                             enemy.walkDistance += Distance(previous, enemy.p);
@@ -1484,6 +1523,7 @@ namespace LevelOne
             {
                 ++bosses;
             }
+            e.facingDirection = Direction(e.p, e.windup > 0 ? e.aim : loaded.p);
             loaded.enemies.push_back(e);
         }
         if (bosses != (loaded.bossState == 2 ? 1 : 0))

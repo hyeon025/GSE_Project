@@ -2209,6 +2209,48 @@ std::wstring HouseDistanceLabel()
     return L"\uc9d1\uae4c\uc9c0 " + std::to_wstring((long long)std::ceil(distance)) + L"m";
 }
 
+enum class MapActor { Npc, Hostile, Neutral };
+constexpr float MapActorRadius = 3.5f;
+
+void DrawMapActorMarker(Vec point, MapActor actor)
+{
+    const float x = (float)point.x * g_UiScale, y = (float)point.y * g_UiScale;
+    const float radius = MapActorRadius * g_UiScale;
+    if (actor == MapActor::Npc)
+    {
+        const Color cyan(.27f, .89f, 1.f);
+        g_Renderer->Ellipse(x, y, radius, radius, cyan, cyan);
+    }
+    else
+    {
+        const Color color = actor == MapActor::Hostile ? Color(1.f, .29f, .25f) : Color(1.f, .66f, .20f);
+        g_Renderer->Triangle(x, y - radius, x - radius, y + radius, x + radius, y + radius, color, color, color);
+    }
+}
+
+template <typename Project>
+void DrawMapActors(float x, float y, float width, float height, const Project& project)
+{
+    const float left = x + MapActorRadius, right = x + width - MapActorRadius;
+    const float top = y + MapActorRadius, bottom = y + height - MapActorRadius;
+    const auto mark = [&](Vec position, MapActor actor)
+    {
+        const Vec point = project(position);
+        if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom)
+        {
+            DrawMapActorMarker(point, actor);
+        }
+    };
+    for (const auto& n : g_World.npcs)
+    {
+        if (n.life.alive) mark(n.p, MapActor::Npc);
+    }
+    for (const auto& a : g_World.wildlife)
+    {
+        if (a.health > 0) mark(a.actor.p, a.species < 3 ? MapActor::Hostile : MapActor::Neutral);
+    }
+}
+
 void Map(const Vec* questTarget)
 {
     constexpr float y = 84, size = 192;
@@ -2307,17 +2349,15 @@ void Map(const Vec* questTarget)
         if (!Story::SiteAvailable(g_World, s)) continue;
         mark(s.p, s.kind == Wounded && !PilgrimDeparted(g_World, s) ? PixelUi::Positive() : PixelUi::Gold(), 2.5f);
     }
-    for (const auto& n : g_World.npcs)
-    {
-        if (n.life.alive && !ResidentIndoors(g_World, n))
-        {
-            mark(n.p, n.life.target ? Color(.82f, .36f, .28f) : Color(.58f, .74f, .72f), 2.5f);
-        }
-    }
     for (int village = 0; village < Society::VillageCount; ++village)
     {
         mark(VillageCenter(village), Color(.88f, .81f, .52f), 5);
     }
+    DrawMapActors(x, y, size, size, [&](Vec position)
+    {
+        const auto point = localPoint(position);
+        return Vec(x + 96 + point.x, y + 96 + point.y);
+    });
     if (questTarget)
     {
         const auto offset =
@@ -2427,6 +2467,7 @@ void DrawWorldMap(const Vec* questTarget)
         Box(labelX - 3, (float)node.y + 9, name.size() * 14.f + 6, 22, PixelUi::Paper());
         Text(labelX, (float)node.y + 10, name, mapInk, 14);
     }
+    DrawMapActors(mapX, mapY, mapWidth, mapHeight, project);
 
     const Vec player = project(g_World.player.p);
     const double edge = std::max(std::abs(player.x - cx) / (mapWidth * .5f - 14),
@@ -2450,6 +2491,13 @@ void DrawWorldMap(const Vec* questTarget)
 
     g_Renderer->Ellipse(px * g_UiScale, py * g_UiScale, 10 * g_UiScale, 10 * g_UiScale, g_Ink, g_Ink);
     g_Renderer->Ellipse(px * g_UiScale, py * g_UiScale, 7 * g_UiScale, 7 * g_UiScale, playerGold, playerGold);
+    const float actorLegendY = mapY + mapHeight + 9;
+    DrawMapActorMarker({mapX + 14, actorLegendY}, MapActor::Npc);
+    Text(mapX + 29, actorLegendY - 8, L"NPC", g_Ink, 13);
+    DrawMapActorMarker({mapX + 216, actorLegendY}, MapActor::Hostile);
+    Text(mapX + 231, actorLegendY - 8, L"\uc801\ub300 \uc57c\uc0dd\ub3d9\ubb3c", g_Ink, 13);
+    DrawMapActorMarker({mapX + 325, actorLegendY}, MapActor::Neutral);
+    Text(mapX + 341, actorLegendY - 8, L"\uc911\ub9bd \uc57c\uc0dd\ub3d9\ubb3c", g_Ink, 13);
     Box(mapX + 8, y + height - 34, 13, 13, playerGold);
     Text(mapX + 29, y + height - 36,
          edge > 1 ? L"\ud50c\ub808\uc774\uc5b4 \ubc29\ud5a5 \u00b7 \uc9c0\ub3c4 \ubc16" : L"\ud50c\ub808\uc774\uc5b4 \uc704\uce58", g_Ink, 15);
@@ -3604,8 +3652,8 @@ void Update(float dt)
     int previousDeaths = g_World.deaths;
     const int conversationNpc = g_Dialog && g_TargetKind == 2 && g_TargetIndex >= 0 &&
         g_TargetIndex < (int)g_World.npcs.size() ? g_World.npcs[g_TargetIndex].id : 0;
-    g_Scene->UpdateSociety(dt, true, conversationNpc);
-    WorldCombat::Update(g_World, dt, !g_Dialog && (!g_Panel || inventoryOpen));
+    const bool playerAutoFire = !g_Dialog && (!g_Panel || inventoryOpen);
+    g_Scene->UpdateSociety(dt, true, conversationNpc, playerAutoFire);
     Story::UpdateWorld(g_World);
     if (g_World.deaths != previousDeaths)
     {
@@ -4247,6 +4295,7 @@ void BeginGame(bool continueSave)
     g_NextAffinityFeedbackId = g_World.affinity.nextId;
     if (!loaded)
     {
+        WakeAtSeven(g_World);
         g_World.player.p = PlayerHouseEntrance();
         g_World.player.checkpoint = g_World.player.p;
     }

@@ -272,6 +272,7 @@ namespace Society
         {
             return;
         }
+        n.wildlifeReaction = {};
         // Keep the unique story child available until its quest is complete.
         if (n.id == w.story.childId && !w.story.childComplete)
         {
@@ -387,12 +388,12 @@ namespace Society
     }
 
     inline bool Move(Game::Npc& n, Game::Vec goal, double dt, int* searchBudget = nullptr,
-                     double speed = 0, bool useVillageRoute = true)
+                     double speed = 0, bool useVillageRoute = true, double arrivalDistance = 12)
     {
         if (!std::isfinite(dt) || dt <= 0 || !Game::FinitePosition(goal)) return false;
         auto& nav = n.life.navigation;
         nav.retry = std::max(0.0, nav.retry-dt);
-        if (Game::Distance(n.p,goal) < 12)
+        if (Game::Distance(n.p,goal) < arrivalDistance)
         {
             nav.points.clear();nav.next=0;nav.routeVillage=-1;
             return true;
@@ -473,7 +474,129 @@ namespace Society
             n.p=next;remaining-=step;
             if(step>=distance-1e-6) ++nav.next;
         }
-        return Game::Distance(n.p,goal)<12;
+        return Game::Distance(n.p,goal)<arrivalDistance;
+    }
+
+    constexpr double WildlifeKnockbackDuration = .3;
+    constexpr double WildlifeKnockbackSpeed = 120;
+    constexpr double WildlifeKnockbackStep = 2;
+    constexpr double WildlifeFleeDuration = 2;
+    constexpr double WildlifeFleeSpeed = 84;
+
+    inline bool IsWildlifeKnockbackActive(const Game::Npc& n)
+    {
+        return n.life.alive && n.wildlifeReaction.knockbackRemaining > 0;
+    }
+
+    inline void BeginWildlifeReaction(Game::Npc& n, Game::Vec attacker)
+    {
+        const double distance = Game::Distance(n.p, attacker);
+        const auto away = distance > .001 ?
+            Game::Vec{(n.p.x - attacker.x) / distance, (n.p.y - attacker.y) / distance} : Game::Vec{1, 0};
+        n.wildlifeReaction = {away, {}, WildlifeKnockbackDuration, 0};
+        n.life.navigation = {};
+    }
+
+    inline bool WildlifeReactionSegmentClear(Game::Vec from, Game::Vec to)
+    {
+        // Navigation sweeps buildings and terrain. Sweep the extra Walkable boxes as well.
+        const auto hitsBox = [&](Game::Vec center, double halfWidth, double halfDepth)
+        {
+            double enter = 0, leave = 1;
+            const auto clip = [&](double start, double end, double low, double high)
+            {
+                const double delta = end - start;
+                if (std::abs(delta) < 1e-12) return start > low && start < high;
+                const double first = (low - start) / delta, last = (high - start) / delta;
+                enter = std::max(enter, std::min(first, last));
+                leave = std::min(leave, std::max(first, last));
+                return enter < leave;
+            };
+            return clip(from.x, to.x, center.x - halfWidth, center.x + halfWidth) &&
+                clip(from.y, to.y, center.y - halfDepth, center.y + halfDepth);
+        };
+        if (!NpcNavigation::Clear(from, to) || hitsBox(Game::PlayerHouseCenter(), 39, 35)) return false;
+        for (int village = 0; village < VillageCount; ++village)
+        {
+            if (!hitsBox(Game::VillageCenter(village), 275, 275)) continue;
+            for (const auto& prop : Game::VillageProps(village))
+                if (hitsBox(prop.position, prop.halfWidth, prop.halfDepth)) return false;
+        }
+        return true;
+    }
+
+    inline Game::Vec WildlifeFleeGoal(Game::Vec start, Game::Vec away)
+    {
+        constexpr double diagonal = .7071067811865476;
+        const Game::Vec forward[] = {
+            away,
+            {(away.x - away.y) * diagonal, (away.y + away.x) * diagonal},
+            {(away.x + away.y) * diagonal, (away.y - away.x) * diagonal}
+        };
+        const Game::Vec lateral[] = {{-away.y, away.x}, {away.y, -away.x}};
+        const double reach = WildlifeFleeSpeed * WildlifeFleeDuration;
+        const auto findGoal = [&](const auto& directions)
+        {
+            for (const double distance : {reach, reach / 2, reach / 4, reach / 8})
+            {
+                for (const auto direction : directions)
+                {
+                    const Game::Vec goal{start.x + direction.x * distance, start.y + direction.y * distance};
+                    if (WildlifeReactionSegmentClear(start, goal)) return goal;
+                }
+            }
+            return start;
+        };
+        const auto goal = findGoal(forward);
+        // A perpendicular route still gains distance from the attacker when a wall blocks forward travel.
+        return Game::Distance(start, goal) > 0 ? goal : findGoal(lateral);
+    }
+
+    inline bool TickWildlifeReaction(Game::World& w, Game::Npc& n, double dt)
+    {
+        auto& reaction = n.wildlifeReaction;
+        if (!reaction.Active()) return false;
+
+        const auto previous = n.p;
+        const bool knockback = IsWildlifeKnockbackActive(n);
+        if (knockback)
+        {
+            const double elapsed = std::min(reaction.knockbackRemaining, dt);
+            reaction.knockbackRemaining -= elapsed;
+            double remaining = elapsed * WildlifeKnockbackSpeed;
+            while (remaining > 0)
+            {
+                const double step = std::min(remaining, WildlifeKnockbackStep);
+                const Game::Vec next{n.p.x + reaction.away.x * step, n.p.y + reaction.away.y * step};
+                if (!WildlifeReactionSegmentClear(n.p, next))
+                {
+                    reaction.knockbackRemaining = 0;
+                    break;
+                }
+                n.p = next;
+                remaining -= step;
+            }
+            if (reaction.knockbackRemaining <= 0)
+            {
+                reaction.fleeRemaining = WildlifeFleeDuration;
+                reaction.fleeGoal = WildlifeFleeGoal(n.p, reaction.away);
+                n.life.navigation = {};
+            }
+        }
+        else
+        {
+            const double elapsed = std::min(reaction.fleeRemaining, dt);
+            Move(n, reaction.fleeGoal, elapsed, &w.society.navigationBudget, WildlifeFleeSpeed, false);
+            reaction.fleeRemaining -= elapsed;
+            if (reaction.fleeRemaining <= 0)
+            {
+                reaction = {};
+                n.life.navigation = {};
+            }
+        }
+        const auto dx = n.p.x - previous.x, dy = n.p.y - previous.y;
+        n.motion.Update(dx, dy, dx, dy, !knockback);
+        return true;
     }
 
     inline void Attack(Game::World& w, Game::Npc& n, Game::Npc& victim)
@@ -660,7 +783,7 @@ namespace Society
             return;
         }
         auto* spouse = Find(w, w.player.spouseId);
-        if (!spouse || !spouse->life.alive || spouse->returningHome)
+        if (!spouse || !spouse->life.alive || spouse->returningHome || spouse->wildlifeReaction.Active())
         {
             return;
         }
@@ -690,6 +813,7 @@ namespace Society
     inline void FinishHomeReturn(Game::Npc& npc, Game::Vec home)
     {
         npc.p = home;
+        npc.wildlifeReaction = {};
         npc.followingPlayer = false;
         npc.life.target = 0;
         npc.life.activity = Resting;
@@ -769,6 +893,10 @@ namespace Society
         l.playerRetry = std::max(0.0, l.playerRetry - dt);
         l.playerProvoked = std::max(0.0, l.playerProvoked - dt);
         l.playerChase = l.target == -1 ? l.playerChase + dt : 0;
+        if (TickWildlifeReaction(w, n, dt))
+        {
+            return;
+        }
         if (talking && n.id == w.player.spouseId)
         {
             n.motion.Update(w.player.p.x - n.p.x, w.player.p.y - n.p.y, 0, 0);

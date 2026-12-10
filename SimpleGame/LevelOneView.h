@@ -174,7 +174,8 @@ public:
         else
         {
             imported.deferAnimation = true;
-            imported.clip = enemy.windup > 0 ? "Attack" : "Walk";
+            imported.clip = enemy.windup > 0 ? "Attack" :
+                (enemy.movementDirection.x != 0 || enemy.movementDirection.y != 0) ? "Walk" : "Idle";
             imported.seconds = scene.world.time;
             if (isBoss && enemy.windup > 0)
             {
@@ -1382,16 +1383,17 @@ private:
 
     void DrawProjectile(const LevelOne::Projectile& shot)
     {
-        auto p = Project(shot.p);
-        auto tail = Project(LevelOne::Point(shot.p.x - shot.direction.x * 12, shot.p.y - shot.direction.y * 12));
-        Color c = shot.hostile ? Color(2.5f, .45f, .20f) : Color(2.2f, 1.8f, .75f);
-        scene.r.Line(
+        const auto head = Project(shot.p);
+        const auto tail = Project({shot.p.x - shot.direction.x * 16, shot.p.y - shot.direction.y * 16});
+        const float height = 24 * scene.zoom;
+        const Color tint = shot.hostile ? Color(1.f, .25f, .14f) : Color(1.f, .66f, .22f);
+        scene.r.ProjectileGlow(
             (float)tail.x,
-            (float)tail.y - 24 * scene.zoom,
-            (float)p.x,
-            (float)p.y - 24 * scene.zoom,
-            2 * scene.zoom,
-            c
+            (float)tail.y - height,
+            (float)head.x,
+            (float)head.y - height,
+            8 * scene.zoom,
+            tint
         );
     }
 

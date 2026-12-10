@@ -385,6 +385,54 @@ void Renderer::Ellipse(float x, float y, float rx, float ry, Color center, Color
     QueueInstance(mesh, instance);
 }
 
+void Renderer::ProjectileGlow(float tailX, float tailY, float headX, float headY, float haloRadius, Color tint)
+{
+    if (!(haloRadius > 0.f) || !std::isfinite(haloRadius) || tint.a <= .001f)
+    {
+        return;
+    }
+    if (!VisibleRect(std::min(tailX, headX) - haloRadius, std::min(tailY, headY) - haloRadius,
+                     std::max(tailX, headX) + haloRadius, std::max(tailY, headY) + haloRadius))
+    {
+        return;
+    }
+    const float dx = headX - tailX;
+    const float dy = headY - tailY;
+    const float length = std::hypot(dx, dy);
+    if (!std::isfinite(length))
+    {
+        return;
+    }
+    const float alongX = length > 0.f ? dx / length : 1.f;
+    const float alongY = length > 0.f ? dy / length : 0.f;
+    const float radiusX = alongX * haloRadius;
+    const float radiusY = alongY * haloRadius;
+    const auto& mesh = GetMesh(
+        MeshKind::UnitQuad,
+        0,
+        [this]
+        {
+            Rect(0, 0, 1, 1, Color(1, 0, 0));
+        }
+    );
+    Instance instance;
+    instance.matrix[0] = dx + 2.f * radiusX;
+    instance.matrix[1] = dy + 2.f * radiusY;
+    instance.matrix[2] = -2.f * radiusY;
+    instance.matrix[3] = 2.f * radiusX;
+    instance.placement[0] = tailX - radiusX + radiusY;
+    instance.placement[1] = tailY - radiusY - radiusX;
+    instance.colors[0] = tint;
+    instance.options[0] = 1;
+    instance.options[2] = 4;
+    const float lengthInRadii = length / haloRadius;
+    instance.uv[0] = -lengthInRadii - 1.f;
+    instance.uv[1] = -1.f;
+    instance.uv[2] = lengthInRadii + 2.f;
+    instance.uv[3] = 2.f;
+    QueueInstance(mesh, instance);
+}
+
 void Renderer::Line(float ax, float ay, float bx, float by, float width, Color color)
 {
     float dx = bx - ax, dy = by - ay, length = std::sqrt(dx * dx + dy * dy);

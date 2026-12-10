@@ -34,7 +34,7 @@ namespace
 
     void CheckGrowthAndRespawn()
     {
-        const int expectedCurrent[]={6,9,13,4,3,2};
+        const int expectedCurrent[]={8,10,16,4,3,2};
         for(int species=0;species<6;++species)
         {
             assert(KillAnimal(1,0,species)>=2);

@@ -21,6 +21,29 @@ float surfaceNoise(vec2 p)
 
 void main()
 {
+    if (v_Material == 4)
+    {
+        float headDistance = length(v_Uv);
+        float core = 1.0 - smoothstep(.18, .35, headDistance);
+        float halo = 1.0 - smoothstep(0.0, 1.0, headDistance);
+
+        float tail = smoothstep(0.0, .68, v_Local.x);
+        float streakDistance = length(vec2(max(v_Uv.x, 0.0), v_Uv.y));
+        float streakWidth = mix(.04, .28, tail);
+        float streak = tail * (1.0 - smoothstep(streakWidth * .35, streakWidth, streakDistance));
+        float trailHalo = tail * (1.0 - smoothstep(0.0, streakWidth * 2.4, streakDistance));
+        float alpha = v_Color.a * max(core, max(.82 * streak, max(.58 * halo, .34 * trailHalo)));
+        if (alpha <= .001) discard;
+
+        vec3 color = mix(clamp(v_Color.rgb, 0.0, 1.0), vec3(1.0), .62 * core + .14 * streak);
+        if (u_LinearOutput)
+        {
+            color = pow(color, vec3(2.2)) * (1.0 + 4.5 * core + 1.8 * streak);
+        }
+        FragColor = vec4(color, alpha);
+        return;
+    }
+
     FragColor = v_Color;
     if (v_Textured != 0)
     {

@@ -5,7 +5,7 @@ namespace Wildlife
 {
     inline float MaxHealth(const LevelOne::Session& growth, int species)
     {
-        static const float base[] = {60,84,132,36,24,18};
+        static const float base[] = {72,101,158,36,24,18};
         return base[std::max(0,std::min(5,species))] * LevelOne::EnemyStrength(growth);
     }
     inline void InitializeStats(Game::Animal& animal, const LevelOne::Session& growth)
@@ -38,24 +38,31 @@ namespace Wildlife
     inline void Initialize(Game::World& w)
     {
         if(w.wildlifeInitialized)return;
-        for(int v=0;v<Society::VillageCount;++v)for(int species=0;species<6;++species)
+        for(int group=0;group<2;++group)for(int v=0;v<Society::VillageCount;++v)
+        for(int species=0;species<(group==0 ? 6 : 3);++species)
         {
-            Game::Animal animal;animal.species=species;animal.actor.id=v*6+species+1;
+            Game::Animal animal;animal.species=species;
+            animal.actor.id=(group==0 ? v*6 : Society::VillageCount*6+v*3)+species+1;
             InitializeStats(animal,w.levelOne);
             auto center=Game::VillageCenter(v);
             for(int attempt=0;attempt<64;++attempt)
             {
-                unsigned h=Game::Hash(v,species,831+attempt);
+                unsigned h=Game::Hash(v,species,831+group*64+attempt);
                 double angle=(h%65536)*6.283185307179586/65536;
                 double radius=species<3 ? 680+(h/31)%130 : 250+(h/31)%380;
                 Game::Vec p(center.x+std::cos(angle)*radius,center.y+std::sin(angle)*radius);
-                if(Game::Walkable(p)) {animal.actor.p=animal.actor.home=p;break;}
+                if(!Game::Walkable(p))continue;
+                if(species<3 && std::any_of(w.wildlife.begin(),w.wildlife.end(),[&](const Game::Animal& other)
+                {
+                    return Game::Distance(p,other.actor.home)<(other.species<3 ? 90 : 32);
+                }))continue;
+                animal.actor.p=animal.actor.home=p;
+                animal.destination=p;
+                animal.actor.life.activity=Society::Wandering;
+                animal.wander=animal.actor.id%7;
+                w.wildlife.push_back(animal);
+                break;
             }
-            if(Game::Distance(animal.actor.home,center)<100)continue;
-            animal.destination=animal.actor.home;
-            animal.actor.life.activity=Society::Wandering;
-            animal.wander=animal.actor.id%7;
-            w.wildlife.push_back(animal);
         }
         w.wildlifeInitialized=true;
     }
@@ -111,7 +118,12 @@ namespace Wildlife
             bool danger=a.species<3;
             const int previousTarget=a.actor.life.target;
             a.actor.life.target=0;
-            if(danger && a.chaseRetry<=0 && Game::Distance(a.actor.p,a.actor.home)<380)
+            const bool withinLeash=Game::Distance(a.actor.p,a.actor.home)<380;
+            if(previousTarget!=0 && !withinLeash)
+            {
+                a.chaseRetry=2.5;
+            }
+            if(danger && a.chaseRetry<=0 && withinLeash)
             {
                 auto* resident=Society::Find(w,previousTarget);
                 if(resident && resident->life.alive &&
@@ -165,14 +177,17 @@ namespace Wildlife
                 if(previousTarget!=a.actor.life.target)
                 {
                     a.pursuitGoal=target;
+                    a.chaseProgressAnchor=before;
                     a.actor.life.navigation.valid=false;
                 }
                 if(!inAttackRange)
                 {
-                    // Refresh before Move's 12-unit arrival cutoff can strand a stale goal.
+                    // Refresh a nearby cached goal, but only stop chasing within a narrow movement tolerance.
                     if(Game::Distance(a.pursuitGoal,target)>=24 || Game::Distance(a.actor.p,a.pursuitGoal)<12)
                         a.pursuitGoal=target;
-                    Society::Move(a.actor,a.pursuitGoal,dt*1.9,&w.society.navigationBudget,0,false);
+                    static const double chaseSpeeds[]={74,65,58};
+                    const double chaseSpeed=chaseSpeeds[a.species];
+                    Society::Move(a.actor,a.pursuitGoal,dt,&w.society.navigationBudget,chaseSpeed,false,1);
                 }
                 else if(a.cooldown<=0 && (resident || w.wildlifePlayerCooldown<=0))
                 {
@@ -186,6 +201,8 @@ namespace Wildlife
                         w.dirty=true;
                         if(resident->life.health<=0)
                             Society::Die(w,*resident,Society::WildlifeKiller);
+                        else
+                            Society::BeginWildlifeReaction(*resident,a.actor.p);
                     }
                     else
                     {
@@ -217,12 +234,20 @@ namespace Wildlife
             Game::Vec travel(a.actor.p.x-before.x,a.actor.p.y-before.y);
             a.moving=std::hypot(travel.x,travel.y)>.001;
             if(a.moving)a.yaw=Yaw(travel);
-            if(a.moving || inAttackRange)a.blockedChaseTime=0;
-            else if(a.chasing)
+            if(a.chasing)
             {
-                a.blockedChaseTime+=dt;
-                if(a.blockedChaseTime>=1.0)
-                    AbandonBlockedChase(a,(unsigned)(w.time/3)+a.actor.id+1);
+                // Small reversals near a corner are not enough progress to keep a pursuit alive.
+                if(inAttackRange || Game::Distance(a.actor.p,a.chaseProgressAnchor)>=6)
+                {
+                    a.chaseProgressAnchor=a.actor.p;
+                    a.blockedChaseTime=0;
+                }
+                else
+                {
+                    a.blockedChaseTime+=dt;
+                    if(a.blockedChaseTime>=1.0)
+                        AbandonBlockedChase(a,(unsigned)(w.time/3)+a.actor.id+1);
+                }
             }
             a.actor.motion.Update(travel.x,travel.y,travel.x,travel.y,a.chasing);
         }

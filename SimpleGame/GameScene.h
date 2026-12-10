@@ -804,7 +804,7 @@ public:
         }
     }
 
-    void UpdateSociety(float dt, bool playerPresent, int conversationNpc = 0)
+    void UpdateSociety(float dt, bool playerPresent, int conversationNpc = 0, bool playerAutoFire = false)
     {
         auto& simulation = simulationGraph.GetOrCreate<CallbackActor>({SimulationNode}, 0);
         simulation.renderable = false;
@@ -814,6 +814,7 @@ public:
         };
         simulationGraph.Update(dt);
         Wildlife::Update(world,dt,playerPresent);
+        WorldCombat::Update(world, dt, playerPresent && playerAutoFire, conversationNpc);
     }
 
     Color Shade(Color c, float light, float alpha = 1)
@@ -1083,9 +1084,11 @@ public:
         appearance.armed = !player && archetype == 0;
         float x = (float)screen.x, y = (float)screen.y;
         Art::DrawRequest imported;
-        if (!player && !cameraOverride && id > 0 && id <= (int)world.npcs.size())
+        const auto* resident = !player && !cameraOverride && id > 0 && id <= (int)world.npcs.size()
+            ? &world.npcs[id - 1] : nullptr;
+        if (resident)
         {
-            SetNpcArt(imported, world.npcs[id - 1]);
+            SetNpcArt(imported, *resident);
         }
         else
         {
@@ -1101,9 +1104,10 @@ public:
         const auto* locomotion = player ? &playerMotion : motion;
         const bool moving = locomotion && locomotion->moving;
         const bool collapsed = player && playerCollapsed && !cameraOverride;
-        const float shotTime = encounter ? encounter->playerShotAnimation :
+        const float shotTime = resident ? resident->monsterShotAnimation :
+            !player ? 0.f : encounter ? encounter->playerShotAnimation :
             cameraOverride ? 0.f : world.worldAttackAnimation;
-        const bool shooting = player && shotTime > 0 && !collapsed;
+        const bool shooting = shotTime > 0 && !collapsed;
         imported.clip = locomotion ? locomotion->Clip(shooting) : "Idle";
         imported.normalizedTime = moving;
         imported.seconds = moving ? locomotion->ClipPhase() : world.time;
@@ -1112,9 +1116,17 @@ public:
             imported.lyingDown = true;
             imported.seconds = 0;
         }
+        else if (resident && Society::IsWildlifeKnockbackActive(*resident))
+        {
+            imported.clip = "Hit";
+            imported.loop = false;
+            imported.normalizedTime = true;
+            imported.seconds = 1.f - hitFlash;
+        }
         else if (shooting && !moving)
         {
-            const auto aim = encounter ? Game::Vec(encounter->playerShotAim.x, encounter->playerShotAim.y) : world.worldAttackAim;
+            const auto aim = resident ? resident->monsterShotAim :
+                encounter ? Game::Vec(encounter->playerShotAim.x, encounter->playerShotAim.y) : world.worldAttackAim;
             imported.loop = false;
             imported.normalizedTime = true;
             imported.seconds = 1 - shotTime / LevelOne::ShotAnimationDuration;
@@ -1555,11 +1567,11 @@ public:
             Place(graph,{WorldShotNode,(std::int64_t)i},root,{shot.p.x,shot.p.y},shot,
                 [this](const LevelOne::Projectile& p)
                 {
-                    auto at=Project({});
-                    auto tail=Project({-p.direction.x*12,-p.direction.y*12});
-                    r.Line((float)tail.x,(float)tail.y-26*zoom,(float)at.x,(float)at.y-26*zoom,
-                           3*zoom,Color(1,.82f,.35f));
-                    r.Ellipse((float)at.x,(float)at.y-26*zoom,3*zoom,3*zoom,Color(1,.96f,.7f),Color(1,.7f,.2f,0));
+                    const auto head = Project({});
+                    const auto tail = Project({-p.direction.x * 16, -p.direction.y * 16});
+                    const float height = 26 * zoom;
+                    r.ProjectileGlow((float)tail.x, (float)tail.y - height, (float)head.x, (float)head.y - height,
+                                     8 * zoom, Color(1.f, .66f, .22f));
                 },ActorLayer::Effects);
         }
         for(const auto& animal:world.wildlife)
