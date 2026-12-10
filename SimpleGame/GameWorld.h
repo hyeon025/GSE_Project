@@ -159,6 +159,7 @@ namespace Game
         int species = 0;
         float health = 60, maxHealth = 60;
         bool balanceInitialized = false;
+        bool disasterBoss = false;
         double respawn = 0, cooldown = 0, wander = 0;
         float hitFlash = 0;
         Vec destination;
@@ -405,6 +406,16 @@ namespace Game
         int ownerNpcId = 0; // Zero identifies a player shot.
     };
 
+    struct DisasterState
+    {
+        double nextAt = 0, expiresAt = 0;
+        int village = -1;
+        Vec position;
+        float health = 0, maxHealth = 0;
+
+        bool Active(double time) const { return village >= 0 && expiresAt > time && health > 0; }
+    };
+
     struct World
     {
         Player player;
@@ -418,6 +429,7 @@ namespace Game
         std::map<Key, SiteState> states;
         std::vector<Npc> npcs;
         std::vector<Animal> wildlife;
+        DisasterState disaster;
         bool wildlifeInitialized = false;
         double wildlifePlayerCooldown = 0;
         std::vector<WorldProjectile> worldShots;
@@ -1419,7 +1431,7 @@ namespace Game
             return false;
         }
         const Player& p = w.player;
-        f << std::setprecision(17) << "GSE_WORLD 14\n" << w.time << ' ' << w.deaths << '\n';
+        f << std::setprecision(17) << "GSE_WORLD 15\n" << w.time << ' ' << w.deaths << '\n';
         f << p.p.x << ' ' << p.p.y << ' ' << p.checkpoint.x << ' ' << p.checkpoint.y << ' ' << p.health << ' '
           << p.stamina << ' ' << p.bread << ' ' << p.herbs << ' ' << p.wood << ' ' << p.fragments << ' '
           << (int)p.ability << ' ' << p.exploration << '\n';
@@ -1487,6 +1499,10 @@ namespace Game
         for (int item : p.equipped) f << ' ' << item;
         f << '\n';
         f << "POTIONS 1 " << p.potions << '\n';
+        const auto& disaster = w.disaster;
+        f << "DISASTER 1 " << disaster.nextAt << ' ' << disaster.expiresAt << ' ' << disaster.village << ' '
+          << disaster.position.x << ' ' << disaster.position.y << ' ' << disaster.health << ' '
+          << disaster.maxHealth << '\n';
         f.flush();
         bool ok = f.good();
         f.close();
@@ -1566,7 +1582,7 @@ namespace Game
         Player& p = result.player;
         std::string magic;
         int version = 0, ability = 0;
-        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 14)
+        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 15)
         {
             return false;
         }
@@ -1822,6 +1838,28 @@ namespace Game
                 int potionVersion = 0;
                 if (!(f >> section >> potionVersion >> p.potions) ||
                     section != "POTIONS" || potionVersion != 1 || p.potions < 0)
+                {
+                    return false;
+                }
+            }
+            if (version >= 15)
+            {
+                auto& disaster = result.disaster;
+                int disasterVersion = 0;
+                if (!(f >> section >> disasterVersion >> disaster.nextAt >> disaster.expiresAt >>
+                      disaster.village >> disaster.position.x >> disaster.position.y >> disaster.health >>
+                      disaster.maxHealth) || section != "DISASTER" || disasterVersion != 1 ||
+                    !std::isfinite(disaster.nextAt) || disaster.nextAt < 0 ||
+                    !std::isfinite(disaster.expiresAt) || disaster.expiresAt < 0 ||
+                    disaster.village < -1 || disaster.village >= Society::VillageCount ||
+                    !FinitePosition(disaster.position) ||
+                    !std::isfinite(disaster.health) || !std::isfinite(disaster.maxHealth))
+                {
+                    return false;
+                }
+                if (disaster.village < 0 ?
+                    (disaster.expiresAt != 0 || disaster.health != 0 || disaster.maxHealth != 0) :
+                    (disaster.expiresAt <= 0 || disaster.health <= 0 || disaster.health > disaster.maxHealth))
                 {
                     return false;
                 }

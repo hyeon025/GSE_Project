@@ -2325,7 +2325,7 @@ std::wstring HouseDistanceLabel()
     return L"\uc9d1\uae4c\uc9c0 " + std::to_wstring((long long)std::ceil(distance)) + L"m";
 }
 
-enum class MapActor { Npc, Hostile, Neutral };
+enum class MapActor { Npc, Hostile, Neutral, Disaster };
 constexpr float MapActorRadius = 3.5f;
 
 void DrawMapActorMarker(Vec point, MapActor actor)
@@ -2336,6 +2336,12 @@ void DrawMapActorMarker(Vec point, MapActor actor)
     {
         const Color cyan(.27f, .89f, 1.f);
         g_Renderer->Ellipse(x, y, radius, radius, cyan, cyan);
+    }
+    else if (actor == MapActor::Disaster)
+    {
+        const Color fire(1.f, .42f, .27f);
+        g_Renderer->Triangle(x, y - radius, x - radius, y, x + radius, y, fire, fire, fire);
+        g_Renderer->Triangle(x, y + radius, x - radius, y, x + radius, y, fire, fire, fire);
     }
     else
     {
@@ -2363,7 +2369,11 @@ void DrawMapActors(float x, float y, float width, float height, const Project& p
     }
     for (const auto& a : g_World.wildlife)
     {
-        if (a.health > 0) mark(a.actor.p, a.species < 3 ? MapActor::Hostile : MapActor::Neutral);
+        if (Wildlife::CanFight(g_World, a))
+        {
+            mark(a.actor.p, a.disasterBoss ? MapActor::Disaster :
+                Wildlife::IsHostile(a) ? MapActor::Hostile : MapActor::Neutral);
+        }
     }
 }
 
@@ -2614,6 +2624,11 @@ void DrawWorldMap(const Vec* questTarget)
     Text(mapX + 231, actorLegendY - 8, L"\uc801\ub300 \uc57c\uc0dd\ub3d9\ubb3c", g_Ink, 13);
     DrawMapActorMarker({mapX + 325, actorLegendY}, MapActor::Neutral);
     Text(mapX + 341, actorLegendY - 8, L"\uc911\ub9bd \uc57c\uc0dd\ub3d9\ubb3c", g_Ink, 13);
+    if (g_World.disaster.Active(g_World.time))
+    {
+        DrawMapActorMarker({mapX + 529, actorLegendY}, MapActor::Disaster);
+        Text(mapX + 545, actorLegendY - 8, L"\uc7ac\ud574 \ubcf4\uc2a4", g_Ink, 13);
+    }
     Box(mapX + 8, y + height - 34, 13, 13, playerGold);
     Text(mapX + 29, y + height - 36,
          edge > 1 ? L"\ud50c\ub808\uc774\uc5b4 \ubc29\ud5a5 \u00b7 \uc9c0\ub3c4 \ubc16" : L"\ud50c\ub808\uc774\uc5b4 \uc704\uce58", g_Ink, 15);
@@ -3316,6 +3331,16 @@ void RenderUI()
     {
         Map(hasQuestTarget ? &questTarget : nullptr);
         AddButton(w - 224, 316, 208, 38, L"\uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
+        const auto& disaster = g_World.disaster;
+        if (disaster.Active(g_World.time))
+        {
+            PaperPanel(w - 224, 364, 208, 88);
+            Text(w - 212, 374, L"\uc7ac\ud574\uc758 \uac70\uc218", PixelUi::Gold(), 17);
+            Text(w - 212, 400, std::wstring(Society::VillageName(disaster.village)) + L" \uc778\uadfc \u00b7 " +
+                 std::to_wstring((int)std::ceil(disaster.expiresAt - g_World.time)) + L"\ucd08", g_Ink, 12);
+            Box(w - 212, 428, 184, 7, PixelUi::Inset());
+            Box(w - 212, 428, 184 * disaster.health / disaster.maxHealth, 7, PixelUi::Health());
+        }
     }
     PaperPanel(16, h - 57, 252, 39);
     Text(
@@ -3935,8 +3960,17 @@ void Idle()
     g_LastTick = now;
     g_ToastTime = std::max(0.f, g_ToastTime - dt);
     UpdateWorldSave();
+    const bool hadDisaster = g_World.disaster.village >= 0;
     Update(dt);
     const bool encounter = InCombat();
+    const auto& disaster = g_World.disaster;
+    const bool activeDisaster = disaster.Active(g_World.time);
+    if (!encounter && activeDisaster != hadDisaster)
+    {
+        Notify(activeDisaster ? std::wstring(Society::VillageName(disaster.village)) +
+               L" \uc778\uadfc\uc5d0 \uc7ac\ud574\uc758 \uac70\uc218\uac00 \ub098\ud0c0\ub0ac\uc2b5\ub2c8\ub2e4." : L"\uc7ac\ud574\uc758 \uac70\uc218\uac00 \ubb3c\ub7ec\ub0ac\uc2b5\ub2c8\ub2e4.", true);
+        QueueWorldSave();
+    }
     UpdateAffinityFeedback(now);
     UpdateAudio(dt, encounter);
     if (g_Monitor)

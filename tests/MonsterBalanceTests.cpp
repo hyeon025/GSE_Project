@@ -157,7 +157,7 @@ namespace
         assert(Game::Save(old,L"x64/balance/legacy-source.txt"));
         std::ifstream input("x64/balance/legacy-source.txt");
         std::string text((std::istreambuf_iterator<char>(input)),{});
-        assert(text.find("GSE_WORLD 14\n")==0);
+        assert(text.find("GSE_WORLD 15\n")==0);
         const auto equipment = text.find("\nEQUIPMENT ");
         assert(equipment != std::string::npos);
         text.erase(equipment + 1);

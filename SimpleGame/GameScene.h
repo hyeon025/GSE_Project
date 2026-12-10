@@ -1625,15 +1625,28 @@ public:
                     request.clip=a.actor.motion.Clip();
                     request.normalizedTime=a.moving;
                     request.seconds=a.moving?a.actor.motion.ClipPhase():world.time;
-                    request.x=(float)p.x;request.y=(float)p.y;request.scale=zoom;
+                    request.x=(float)p.x;request.y=(float)p.y;
+                    request.scale=a.disasterBoss ? 2.2f * zoom : zoom;
                     request.yaw=a.yaw;request.pixelDepth=true;request.deferAnimation=true;
                     request.hitFlash=a.hitFlash/Society::HitFlashDuration;
                     request.animationStream=1000000+a.actor.id;
+                    if (a.disasterBoss)
+                    {
+                        r.Ellipse((float)p.x, (float)p.y + 5 * zoom, 42 * zoom, 16 * zoom,
+                                  Color(.75f, .11f, .06f, .42f), Color(.53f, .06f, .03f, 0.f));
+                    }
                     Art::Draw(r,request);
                     if(a.hitFlash>0)
                         r.Ellipse((float)p.x,(float)p.y-28*zoom,12*zoom,12*zoom,
                                   Color(1,.9f,.45f,a.hitFlash*3),Color(1,.5f,.15f,0));
-                    if(a.chasing || a.health<a.maxHealth)
+                    if (a.disasterBoss)
+                    {
+                        r.Rect((float)p.x - 49 * zoom, (float)p.y - 123 * zoom, 98 * zoom, 5 * zoom, PixelUi::Inset());
+                        r.Rect((float)p.x - 49 * zoom, (float)p.y - 123 * zoom,
+                               98 * zoom * Wildlife::HealthRatio(a), 5 * zoom, PixelUi::Health());
+                        r.Text((float)p.x - 38 * zoom, (float)p.y - 146 * zoom, L"\uc7ac\ud574\uc758 \uac70\uc218", PixelUi::Gold(), 16);
+                    }
+                    else if(a.chasing || a.health<a.maxHealth)
                     {
                         r.Rect((float)p.x-18*zoom,(float)p.y-52*zoom,36*zoom,3*zoom,Color(.12f,.12f,.12f));
                         r.Rect((float)p.x-18*zoom,(float)p.y-52*zoom,36*zoom*Wildlife::HealthRatio(a),3*zoom,Color(.8f,.3f,.25f));

@@ -224,7 +224,18 @@ namespace Monitoring
             << ",\"phase\":" << (combat ? combat->phase : -1) << ",\"encounter\":" << (combat ? combat->encounter : 0)
             << ",\"storedFieldAlive\":" << AliveEnemies(w.levelOne)
             << ",\"storedStoryAlive\":" << AliveEnemies(w.storyBattle)
-            << "},\"statistics\":{\"trades\":" << w.society.trades << ",\"raidHits\":" << w.society.raids
+            << "},\"disaster\":{\"active\":" << (w.disaster.Active(w.time) ? 1 : 0)
+            << ",\"village\":" << w.disaster.village << ",\"x\":";
+        Number(out, w.disaster.position.x);
+        out << ",\"y\":";
+        Number(out, w.disaster.position.y);
+        out << ",\"health\":";
+        Number(out, w.disaster.health);
+        out << ",\"maxHealth\":";
+        Number(out, w.disaster.maxHealth);
+        out << ",\"remainingSeconds\":";
+        Number(out, std::max(0.0, w.disaster.expiresAt - w.time));
+        out << "},\"statistics\":{\"trades\":" << w.society.trades << ",\"raidHits\":" << w.society.raids
             << ",\"npcDeaths\":" << w.society.deaths << "},\"villages\":[";
         for (int i = 0; i < Society::VillageCount; ++i)
         {

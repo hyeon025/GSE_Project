@@ -220,6 +220,9 @@ function renderSummary() {
   $("population").textContent = `전체 ${number(s.counts.npcTotal)} / 사망 ${number(s.counts.npcDead)}`;
   $("mobs").textContent = number(s.counts.mobs);
   $("combat").textContent = s.combat.active ? `스토리 전투 · 등장 중 ${number(s.counts.spawning)} · 보스 ${number(s.counts.bosses)}` : `마을 주변 동물 ${number(s.counts.wildlifeEntities)}마리`;
+  if (s.disaster?.active) {
+    $("combat").textContent += ` · 재해의 거수: ${villageName(s.disaster.village)} 인근, ${number(s.disaster.remainingSeconds)}초`;
+  }
   $("player-health").textContent = `${number(s.player.health)} / ${number(s.player.maxHealth)}`;
   $("player-gold").textContent = `은화 ${number(s.player.gold)} / 사망 ${number(s.player.deaths)}`;
   $("trades").textContent = number(s.statistics.trades);

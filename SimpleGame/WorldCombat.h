@@ -14,10 +14,11 @@ namespace WorldCombat
         double nearestSquared = range * range;
         for (auto& animal : w.wildlife)
         {
-            if (policy == TargetPolicy::Npc && animal.species >= 3) continue;
-            Wildlife::InitializeStats(animal, w.levelOne);
-            if (animal.health <= 0 ||
-                (policy == TargetPolicy::PlayerAuto && animal.species >= 3 && !animal.chasing))
+            const bool hostile = Wildlife::IsHostile(animal);
+            if (policy == TargetPolicy::Npc && !hostile) continue;
+            Wildlife::InitializeStats(animal, w.levelOne, w.time);
+            if (!Wildlife::CanFight(w, animal) ||
+                (policy == TargetPolicy::PlayerAuto && !hostile && !animal.chasing))
             {
                 continue;
             }
@@ -62,11 +63,19 @@ namespace WorldCombat
         return true;
     }
 
+    inline float NpcShotDamage(const Game::World& w, const Game::Npc& npc, const Game::Animal& target)
+    {
+        const float upgrades = Society::NpcRangedDamageBonus(w, npc);
+        if (!target.disasterBoss) return LevelOne::BaseDamage(w.levelOne) + upgrades;
+        const float power = std::max(0, std::min(80, npc.power - 20)) / 80.f;
+        return 1 + 64 * power * power + upgrades;
+    }
+
     inline void UpdateNpcFire(Game::World& w, float dt, int conversationNpc)
     {
-        const bool hasHostile = std::any_of(w.wildlife.begin(), w.wildlife.end(), [](const Game::Animal& animal)
+        const bool hasHostile = std::any_of(w.wildlife.begin(), w.wildlife.end(), [&](const Game::Animal& animal)
         {
-            return animal.species < 3 && animal.health > 0;
+            return Wildlife::IsHostile(animal) && Wildlife::CanFight(w, animal);
         });
         for (auto& npc : w.npcs)
         {
@@ -87,38 +96,40 @@ namespace WorldCombat
                 continue;
             }
 
-            npc.monsterShotAim = FireProjectile(w, npc.p, target->actor.p, LevelOne::BaseDamage(w.levelOne), npc.id);
-            npc.monsterShotCooldown = LevelOne::Cooldown(w.levelOne);
+            npc.monsterShotAim = FireProjectile(w, npc.p, target->actor.p, NpcShotDamage(w, npc, *target), npc.id);
+            const float cooldown = LevelOne::Cooldown(w.levelOne);
+            npc.monsterShotCooldown = target->disasterBoss ? std::max(.65f, cooldown) : cooldown;
             npc.monsterShotAnimation = LevelOne::ShotAnimationDuration;
         }
     }
 
     inline void HitAnimal(Game::World& w, Game::WorldProjectile& shot, Game::Animal& animal)
     {
-        animal.health = std::max(0.f, animal.health - shot.damage);
+        auto* shooter = Society::Find(w, shot.ownerNpcId);
+        const float damage = animal.disasterBoss && shooter ? NpcShotDamage(w, *shooter, animal) : shot.damage;
+        animal.health = std::max(0.f, animal.health - damage);
         GameAudio::Emit(GameAudio::Cue::MonsterHit, animal.actor.p.x, animal.actor.p.y);
         animal.hitFlash = Society::HitFlashDuration;
         shot.remaining = 0;
         w.dirty = true;
-        if (animal.health <= 0) animal.respawn = 45;
+        if (animal.health <= 0 && !animal.disasterBoss) animal.respawn = 45;
+        Wildlife::SyncDisaster(w, animal);
 
         if (shot.ownerNpcId == 0)
         {
-            animal.chasing = animal.species < 3;
+            animal.chasing = Wildlife::IsHostile(animal);
             if (animal.health <= 0)
             {
-                w.player.bread = std::min(1000, w.player.bread + 1);
-                ++w.player.echo[0];
+                Wildlife::RewardPlayerKill(w, animal);
             }
             return;
         }
 
         if (animal.health > 0 && animal.actor.life.target != 0) return;
-        auto* shooter = Society::Find(w, shot.ownerNpcId);
         if (!shooter || !shooter->life.alive || shooter->life.health <= 0) return;
         if (animal.health <= 0)
         {
-            shooter->life.goods = std::min(1000, shooter->life.goods + 1);
+            shooter->life.goods = std::min(1000, shooter->life.goods + (animal.disasterBoss ? 12 : 1));
         }
         else if (!Game::ResidentIndoors(w, *shooter))
         {
@@ -134,6 +145,7 @@ namespace WorldCombat
         w.worldAttackAnimation = std::max(0.f, w.worldAttackAnimation - dt);
         if (automatic) Fire(w);
         UpdateNpcFire(w, dt, conversationNpc);
+        const bool disasterWasActive = w.disaster.expiresAt > 0;
         for (auto& shot : w.worldShots)
         {
             const double travel = std::min((double)shot.remaining, (double)shot.speed * dt);
@@ -151,10 +163,10 @@ namespace WorldCombat
                 }
                 for (auto& animal : w.wildlife)
                 {
-                    if (shot.ownerNpcId != 0 && animal.species >= 3) continue;
-                    Wildlife::InitializeStats(animal, w.levelOne);
-                    if (animal.health <= 0) continue;
-                    const double radius = animal.species == 2 ? 23 : 16;
+                    if (shot.ownerNpcId != 0 && !Wildlife::IsHostile(animal)) continue;
+                    Wildlife::InitializeStats(animal, w.levelOne, w.time);
+                    if (!Wildlife::CanFight(w, animal)) continue;
+                    const double radius = animal.disasterBoss ? 36 : animal.species == 2 ? 23 : 16;
                     const double dx = animal.actor.p.x - shot.p.x, dy = animal.actor.p.y - shot.p.y;
                     if (dx * dx + dy * dy > radius * radius) continue;
                     HitAnimal(w, shot, animal);
@@ -164,5 +176,6 @@ namespace WorldCombat
         }
         w.worldShots.erase(std::remove_if(w.worldShots.begin(), w.worldShots.end(),
             [](const LevelOne::Projectile& p) { return p.remaining <= 0; }), w.worldShots.end());
+        if (disasterWasActive && w.disaster.expiresAt <= 0) Wildlife::RemoveInactiveDisaster(w);
     }
 }
