@@ -166,6 +166,8 @@ enum Action
     VillageShopOpen,
     VillageShopMode,
     BuyPotion,
+    TreasuryOpen,
+    TreasuryRaid,
     AvatarHairColor = 200,
     AvatarSkin = 220,
     AvatarHairShape = 240,
@@ -183,6 +185,7 @@ enum Action
 constexpr int WorldMapPanel = 6;
 constexpr int InventoryPanel = 7;
 constexpr int VillageShopPanel = 8;
+constexpr int VillageTreasuryPanel = 9;
 constexpr unsigned char InventoryLeft = 128, InventoryRight = 129;
 constexpr unsigned char SprintLeft = 130, SprintRight = 131;
 
@@ -202,6 +205,7 @@ static_assert(sizeof(InventoryItems) / sizeof(InventoryItems[0]) == FirstEquipme
 constexpr int PotionPrice = 9;
 int g_InventorySlot = 0, g_InventoryDrag = -1;
 int g_ShopVillage = -1;
+int g_TreasuryVillage = -1;
 EquipmentSlot g_ShopCategory = EquipmentSlot::Weapon;
 bool g_ShopSelling = false;
 
@@ -562,6 +566,10 @@ std::wstring TargetName()
                    L" / \uae30\uc5b5\uc758 \ud30c\ud3b8\uc744 \uc9c0\ub2cc \uc544\uc774";
         }
         const auto& n = g_World.npcs[g_TargetIndex];
+        if (g_World.society.villages[n.life.village].headmanId == n.id)
+        {
+            return n.Name() + L" / \uc774\uc7a5";
+        }
         return n.Name() + L" / " + (Spouse(g_World) == &n ? L"\ubc30\uc6b0\uc790" : Society::JobName(n.life.job)) +
             (n.origin == 0 ? L"  \uacc4\uc2b9\uc790" : L"");
     }
@@ -901,6 +909,37 @@ void Act(int action)
         }
         return;
     }
+    if (action == TreasuryOpen)
+    {
+        if (!g_Panel && !g_Dialog && !InCombat() &&
+            (g_TreasuryVillage = Society::NearbyTreasury(g_World)) >= 0)
+        {
+            g_Panel = VillageTreasuryPanel;
+            g_Buttons.clear();
+            std::fill(std::begin(g_Keys), std::end(g_Keys), false);
+        }
+        return;
+    }
+    if (g_Panel == VillageTreasuryPanel)
+    {
+        if (action == Close)
+        {
+            g_Panel = 0;
+            g_TreasuryVillage = -1;
+            g_Buttons.clear();
+        }
+        else if (action == TreasuryRaid)
+        {
+            const int before = g_World.society.gold;
+            if (Society::PlayerRaidTreasury(g_World, g_TreasuryVillage))
+            {
+                Notify(L"\uae08\uace0 \uc57d\ud0c8 \ub7 \uc740\ud654 +" + std::to_wstring(g_World.society.gold - before));
+                g_Buttons.clear();
+                QueueWorldSave();
+            }
+        }
+        return;
+    }
     if (action == VillageShopOpen)
     {
         if (!g_Panel && !g_Dialog && !InCombat() && (g_ShopVillage = NearbyVillageShop(g_World)) >= 0)
@@ -996,7 +1035,7 @@ void Act(int action)
         const bool encounter = InCombat();
         const int item = HeldRecoveryItem();
         if (!g_Focused || g_Dialog || g_Panel || !item ||
-            (!encounter && (NearbyHomeAction() || NearbyVillageShop(g_World) >= 0 ||
+            (!encounter && (NearbyHomeAction() || NearbyVillageShop(g_World) >= 0 || Society::NearbyTreasury(g_World) >= 0 ||
                             (!g_World.player.indoors && g_TargetKind >= 0))) ||
             (encounter && (g_LevelView->paused || CurrentLevel().judgementPending ||
                            CurrentLevel().phase != LevelOne::Fighting)))
@@ -1991,7 +2030,7 @@ void DrawInventoryHotbar(float footerHeight)
     }
     const int item = HeldRecoveryItem();
     if (hovered < 0 && !g_Panel && !g_Dialog && g_SleepTimer <= 0 && item &&
-             (InCombat() || (!NearbyHomeAction() && NearbyVillageShop(g_World) < 0 &&
+             (InCombat() || (!NearbyHomeAction() && NearbyVillageShop(g_World) < 0 && Society::NearbyTreasury(g_World) < 0 &&
                              (g_World.player.indoors || g_TargetKind < 0))))
     {
         const float health = InCombat() ? CurrentLevel().health : g_World.player.health;
@@ -2194,6 +2233,27 @@ void DrawEquipmentShop(const Npc* merchant)
     }
     AddButton(x + width - 132, y + height - 47, 108, 32,
               merchant ? L"\ub3cc\uc544\uac00\uae30" : L"\ub2eb\uae30", merchant ? NpcSocial : Close);
+}
+
+void DrawVillageTreasury()
+{
+    constexpr float width = 484, height = 300;
+    const float x = (UiWidth() - width) * .5f, y = (UiHeight() - height) * .5f;
+    const auto& village = g_World.society.villages[g_TreasuryVillage];
+    const auto* leader = Society::Find(g_World, village.headmanId);
+    Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
+    PaperPanel(x, y, width, height);
+    Text(x + 24, y + 18, std::wstring(Society::VillageName(g_TreasuryVillage)) + L" \uae08\uace0", g_Ink, 22);
+    Text(x + 24, y + 62, L"\uc774\uc7a5  " + (leader ? leader->Name() : std::wstring(L"\uacf5\uc11d")), g_Accent, 17);
+    Text(x + 24, y + 94, L"\ubcf4\uad00 \uc740\ud654  " + std::to_wstring(village.treasury), PixelUi::Gold(), 18);
+    Text(x + 24, y + 125, L"\ud558\ub8e8 \uc138\uae08  \uc8fc\ubbfc " + std::to_wstring(Society::ResidentTax) +
+         L" \ub7 \ubc29\ubb38 \uc911\uc778 \ud50c\ub808\uc774\uc5b4 " + std::to_wstring(Society::PlayerLevy), g_Muted, 14);
+    Text(x + 24, y + 161, L"\ubb34\uae30 " + std::to_wstring(village.armsTech) + L"   \ubc29\uc5b4 " +
+         std::to_wstring(village.defenseTech) + L"   \uad50\uc5ed " + std::to_wstring(village.tradeTech), g_Ink, 17);
+    if (g_ToastTime > 0) Wrap(x + 24, y + 197, width - 48, g_Toast, g_Muted, 14);
+    AddButton(x + 24, y + height - 54, 152, 34, L"\uae08\uace0 \uc57d\ud0c8", TreasuryRaid,
+              Society::CanRaidTreasury(g_World, g_TreasuryVillage));
+    AddButton(x + width - 128, y + height - 54, 104, 34, L"\ub2eb\uae30", Close);
 }
 
 void IconButton(float x, float y, int action, const std::wstring& label)
@@ -3174,6 +3234,12 @@ void RenderUI()
         g_Renderer->Flush();
         return;
     }
+    if (g_Panel == VillageTreasuryPanel)
+    {
+        DrawVillageTreasury();
+        g_Renderer->Flush();
+        return;
+    }
     auto& p = g_World.player;
     float w = UiWidth(), h = UiHeight();
     const bool showGameHud = !g_Dialog && (!g_Panel || g_Panel == InventoryPanel);
@@ -3276,24 +3342,28 @@ void RenderUI()
     const bool byHome = NearbyHomeAction() == EnterHome;
     const int shopVillage = NearbyVillageShop(g_World);
     const bool byShop = !byHome && shopVillage >= 0;
-    if ((g_TargetKind >= 0 || byHome || byShop) && showGameHud)
+    const int treasuryVillage = Society::NearbyTreasury(g_World);
+    const bool byTreasury = !byHome && !byShop && treasuryVillage >= 0;
+    if ((g_TargetKind >= 0 || byHome || byShop || byTreasury) && showGameHud)
     {
         const bool resident = g_TargetKind == 2;
         const float cw = 500.f, cx = (w - cw) * .5f;
         std::wstring name = byHome ? L"\uc9d1" : byShop
-            ? std::wstring(Society::VillageName(shopVillage)) + L" \uc7a5\ud130" : TargetName();
+            ? std::wstring(Society::VillageName(shopVillage)) + L" \uc7a5\ud130" : byTreasury
+            ? std::wstring(Society::VillageName(treasuryVillage)) + L" \uae08\uace0" : TargetName();
         if (name.size() > 22)
         {
             name = name.substr(0, 21) + L"...";
         }
         PaperPanel(cx, h - 156, cw, 58);
         Text(cx + 16, h - 137, name, g_Ink, 15);
-        const float actionWidth = byHome || byShop ? 136.f : 100.f;
+        const float actionWidth = byHome || byShop || byTreasury ? 136.f : 100.f;
         AddButton(cx + cw - actionWidth - 10, h - 147, actionWidth, 40,
             byHome ? L"\uc9d1\uc5d0 \ub4e4\uc5b4\uac00\uae30" : byShop
-                ? L"\uc0c1\uc810 \uc5f4\uae30  E" : resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30",
-            byHome ? EnterHome : byShop ? VillageShopOpen : Open);
-        if (byShop && g_TargetKind >= 0)
+                ? L"\uc0c1\uc810 \uc5f4\uae30  E" : byTreasury ? L"\uae08\uace0 \ubcf4\uae30  E" :
+                  resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30",
+            byHome ? EnterHome : byShop ? VillageShopOpen : byTreasury ? TreasuryOpen : Open);
+        if ((byShop || byTreasury) && g_TargetKind >= 0)
         {
             AddButton(cx + cw - actionWidth - 114, h - 147, 94, 40,
                       resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30", Open);
@@ -4019,6 +4089,11 @@ void KeyDown(unsigned char key, int, int)
         if (NearbyVillageShop(g_World) >= 0)
         {
             Act(VillageShopOpen);
+            return;
+        }
+        if (Society::NearbyTreasury(g_World) >= 0)
+        {
+            Act(TreasuryOpen);
             return;
         }
         if (!g_World.player.indoors) RefreshTargets();

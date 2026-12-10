@@ -114,7 +114,72 @@ namespace Society
         return result;
     }
 
-    inline void InitializeNpc(Game::Npc& n)
+    constexpr double TreasuryReach = 40;
+    constexpr double TreasuryRaidCooldown = 90;
+    constexpr int TreasuryReserve = 100;
+    constexpr int ResidentTax = 2, ResidentTaxReserve = 8;
+    constexpr int PlayerLevy = 2, PlayerLevyReserve = 10;
+
+    inline Game::Vec VillageTreasuryPosition(int village)
+    {
+        if (village < 0 || village >= VillageCount)
+        {
+            return {};
+        }
+        const auto center = Game::VillageCenter(village);
+        return {center.x - 45, center.y - 40};
+    }
+
+    inline Game::Npc* Find(Game::World& w, int id)
+    {
+        return id > 0 && id <= (int)w.npcs.size() ? &w.npcs[id - 1] : nullptr;
+    }
+
+    inline void EnsureHeadman(Game::World& w, int village)
+    {
+        auto& id = w.society.villages[village].headmanId;
+        const auto* incumbent = Find(w, id);
+        if (incumbent && incumbent->life.alive && incumbent->life.village == village)
+        {
+            return;
+        }
+        int successor = 0;
+        for (const auto& resident : w.npcs)
+        {
+            if (resident.life.alive && resident.life.village == village &&
+                resident.id > 0 && (!successor || resident.id < successor))
+            {
+                successor = resident.id;
+            }
+        }
+        if (id != successor)
+        {
+            id = successor;
+            w.dirty = true;
+        }
+    }
+
+    inline int NpcRangedWeaponTier(const Game::World& w, const Game::Npc& n)
+    {
+        return w.society.villages[n.life.village].armsTech;
+    }
+
+    inline float NpcRangedDamageBonus(const Game::World& w, const Game::Npc& n)
+    {
+        return 1.5f * NpcRangedWeaponTier(w, n);
+    }
+
+    inline void ApplyDefenseChange(Life& life, int levels)
+    {
+        if (levels)
+        {
+            const float fraction = life.health / life.maxHealth;
+            life.maxHealth += (float)(levels * DefenseHealthPerLevel);
+            life.health = life.maxHealth * fraction;
+        }
+    }
+
+    inline void InitializeNpc(Game::Npc& n, const State* society = nullptr)
     {
         if (n.life.initialized)
         {
@@ -132,6 +197,10 @@ namespace Society
         }
         n.life.goal = n.life.job == Seeker ? Insight : Wealth;
         n.life.maxHealth = n.ability == Game::Body ? 120.f : 100.f;
+        if (society)
+        {
+            n.life.maxHealth += (float)(society->villages[n.life.village].defenseTech * DefenseHealthPerLevel);
+        }
         n.life.health = n.life.maxHealth;
         n.life.gold = n.life.job == Merchant ? 65 : 20;
         n.life.goods = n.life.job == Merchant ? 5 : 0;
@@ -159,7 +228,7 @@ namespace Society
             // Upgrade only once; dead residents remain dead and are not replenished on reload.
             for (auto& n : w.npcs)
             {
-                InitializeNpc(n);
+                InitializeNpc(n, &w.society);
                 if (n.life.alive)
                 {
                     n.p = Game::VillageCenter(n.life.village);
@@ -178,7 +247,7 @@ namespace Society
                     n.ability = (Game::Ability)(Game::Hash(n.id, 73, 101) % Game::AbilityCount);
                     n.home = Game::VillageCenter(village);
                     n.p = Game::Vec(n.home.x + (i % 4 - 1.5) * 18, n.home.y + (i / 4 ? 18 : -18));
-                    InitializeNpc(n);
+                    InitializeNpc(n, &w.society);
                     w.npcs.push_back(n);
                     w.society.seeded[village] = i + 1;
                 }
@@ -221,7 +290,7 @@ namespace Society
         std::array<std::array<bool, HousingCapacity>, VillageCount> occupied = {};
         for (auto& n : w.npcs)
         {
-            InitializeNpc(n);
+            InitializeNpc(n, &w.society);
             if (n.life.alive && n.life.houseLot >= 0 && n.life.houseLot < HousingCapacity)
             {
                 occupied[n.life.village][n.life.houseLot] = true;
@@ -259,11 +328,10 @@ namespace Society
                 }
             }
         }
-    }
-
-    inline Game::Npc* Find(Game::World& w, int id)
-    {
-        return id > 0 && id <= (int)w.npcs.size() ? &w.npcs[id - 1] : nullptr;
+        for (int village = 0; village < w.society.settledVillages; ++village)
+        {
+            EnsureHeadman(w, village);
+        }
     }
 
     inline void Die(Game::World& w, Game::Npc& n, int killer)
@@ -289,6 +357,10 @@ namespace Society
         n.life.health = 0;
         n.life.target = 0;
         n.life.birthAt = w.society.elapsed + 20;
+        if (w.society.villages[n.life.village].headmanId == n.id)
+        {
+            EnsureHeadman(w, n.life.village);
+        }
         ++w.society.deaths;
         Record(w, Killed, killer, n.id, n.life.gold);
         if (killer == 0)
@@ -334,14 +406,19 @@ namespace Society
             n.ability = (Game::Ability)(Game::Hash(n.id, 73, 101) % Game::AbilityCount);
             n.p = n.home = Game::VillageCenter((old.life.village + 1) % VillageCount);
             n.life.parentId = old.id;
-            InitializeNpc(n);
-            auto& treasury = w.society.villages[n.life.village].treasury;
+            InitializeNpc(n, &w.society);
+            auto& village = w.society.villages[n.life.village];
+            auto& treasury = village.treasury;
             n.life.gold = std::min(20, treasury);
             n.life.goods = 0;
             treasury -= n.life.gold;
             old.life.successorId = n.id;
             Record(w, SuccessorBorn, n.id, old.id);
             w.npcs.push_back(n);
+            if (!village.headmanId)
+            {
+                EnsureHeadman(w, n.life.village);
+            }
         }
     }
 
@@ -358,7 +435,7 @@ namespace Society
     inline void Sell(Game::World& w, Game::Npc& n, int village)
     {
         auto& v = w.society.villages[village];
-        int price = Price(v);
+        const int price = Price(v) + v.tradeTech;
         int quantity = std::min({n.life.goods, v.treasury / price, 1000 - v.stock, (1000000 - n.life.gold) / price});
         if (quantity <= 0)
         {
@@ -384,6 +461,61 @@ namespace Society
                 return false;
             }
         }
+        return true;
+    }
+
+    inline bool WithinTreasuryReach(Game::Vec p, int village)
+    {
+        const auto chest = VillageTreasuryPosition(village);
+        return Game::Distance(p, chest) <= TreasuryReach && ClearSegment(p, chest);
+    }
+
+    inline int NearbyTreasury(const Game::World& w)
+    {
+        if (w.player.indoors || w.player.health <= 0)
+        {
+            return -1;
+        }
+        for (int village = 0; village < w.society.settledVillages; ++village)
+        {
+            if (WithinTreasuryReach(w.player.p, village))
+            {
+                return village;
+            }
+        }
+        return -1;
+    }
+
+    inline bool CanRaidTreasury(const Game::World& w, int village)
+    {
+        if (village < 0 || village >= w.society.settledVillages || w.player.indoors ||
+            w.player.health <= 0 || w.society.gold >= SilverCap)
+        {
+            return false;
+        }
+        const auto& v = w.society.villages[village];
+        return v.treasury > 0 && w.society.elapsed >= v.nextRaidAt && WithinTreasuryReach(w.player.p, village);
+    }
+
+    inline void TransferTreasuryLoot(Game::World& w, int village, int actor, int& wallet, int amount)
+    {
+        auto& v = w.society.villages[village];
+        v.treasury -= amount;
+        wallet += amount;
+        v.nextRaidAt = w.society.elapsed + TreasuryRaidCooldown;
+        ++w.society.raids;
+        Record(w, TreasuryRaided, actor, village, amount);
+    }
+
+    inline bool PlayerRaidTreasury(Game::World& w, int village)
+    {
+        if (!CanRaidTreasury(w, village))
+        {
+            return false;
+        }
+        const int amount = std::min({PlayerTreasuryLootCap, w.society.villages[village].treasury,
+                                     SilverCap - w.society.gold});
+        TransferTreasuryLoot(w, village, 0, w.society.gold, amount);
         return true;
     }
 
@@ -475,6 +607,49 @@ namespace Society
             if(step>=distance-1e-6) ++nav.next;
         }
         return Game::Distance(n.p,goal)<arrivalDistance;
+    }
+
+    inline bool TickTreasuryRaid(Game::World& w, Game::Npc& n, double dt)
+    {
+        auto& life = n.life;
+        if (life.job != Raider || life.target || life.activity == Recovering || life.gold >= SilverCap ||
+            n.id == w.story.childId || n.id == w.player.spouseId)
+        {
+            return false;
+        }
+        const auto homeCenter = Game::VillageCenter(life.village);
+        const int start = n.id % VillageCount;
+        for (int i = 0; i < VillageCount; ++i)
+        {
+            const int target = (start + i) % VillageCount;
+            if (target == life.village || target >= w.society.settledVillages ||
+                Game::Distance(homeCenter, Game::VillageCenter(target)) > VillageSpacing * 1.01)
+            {
+                continue;
+            }
+            const auto& v = w.society.villages[target];
+            if (w.society.elapsed < v.nextRaidAt || v.treasury <= TreasuryReserve)
+            {
+                continue;
+            }
+            const auto chest = VillageTreasuryPosition(target);
+            const auto previous = n.p;
+            life.activity = Raiding;
+            life.work = 0;
+            if (!WithinTreasuryReach(n.p, target))
+            {
+                Move(n, chest, dt, &w.society.navigationBudget);
+            }
+            if (WithinTreasuryReach(n.p, target))
+            {
+                const int amount = std::min({NpcTreasuryLootCap, v.treasury - TreasuryReserve,
+                                             SilverCap - life.gold});
+                TransferTreasuryLoot(w, target, n.id, life.gold, amount);
+            }
+            n.motion.Update(chest.x - n.p.x, chest.y - n.p.y, n.p.x - previous.x, n.p.y - previous.y);
+            return true;
+        }
+        return false;
     }
 
     constexpr double WildlifeKnockbackDuration = .3;
@@ -610,7 +785,8 @@ namespace Society
         {
             Record(w, Assault, n.id, victim.id);
         }
-        float damage = 6.f + n.power * .13f + (n.ability == Game::Body ? 3 : Secondary(n, Game::Body) ? 1 : 0);
+        float damage = 6.f + n.power * .13f + (n.ability == Game::Body ? 3 : Secondary(n, Game::Body) ? 1 : 0) +
+                       NpcRangedDamageBonus(w, n);
         victim.life.health = std::max(0.f, victim.life.health - damage);
         GameAudio::Emit(GameAudio::Cue::ResidentHurt, victim.p.x, victim.p.y);
         victim.life.hitFlash = HitFlashDuration;
@@ -883,7 +1059,7 @@ namespace Society
 
     inline void TickNpc(Game::World& w, Game::Npc& n, double dt, bool playerPresent, bool talking = false)
     {
-        InitializeNpc(n);
+        InitializeNpc(n, &w.society);
         auto& l = n.life;
         if (!l.alive)
         {
@@ -951,9 +1127,14 @@ namespace Society
                     {
                         continue;
                     }
+                    const int origin = l.village;
                     l.village = l.destination = l.movingTo;
                     l.houseLot = lot;
                     n.home = Game::HouseEntrance(l.village, lot);
+                    ApplyDefenseChange(l, w.society.villages[l.village].defenseTech -
+                                          w.society.villages[origin].defenseTech);
+                    if (w.society.villages[origin].headmanId == n.id) EnsureHeadman(w, origin);
+                    if (!w.society.villages[l.village].headmanId) EnsureHeadman(w, l.village);
                     Record(w, MigrationCompleted, n.id, 0, l.village);
                     std::cout << "[Migration] npc=" << n.id << " arrivedVillage=" << l.village << " house=" << lot
                               << '\n';
@@ -966,6 +1147,10 @@ namespace Society
             return;
         }
         Decide(w, n, playerPresent);
+        if (TickTreasuryRaid(w, n, dt))
+        {
+            return;
+        }
         Game::Vec previous = n.p;
         Game::Vec goal = n.home;
         auto& routine=l.routine;
@@ -990,7 +1175,8 @@ namespace Society
             {
                 l.cooldown = 2.5;
                 w.society.playerHitRecovery = 1.5;
-                float damage = l.playerProvoked > 0 ? 6 + n.power * .1f : 3 + n.power * .03f;
+                float damage = (l.playerProvoked > 0 ? 6 + n.power * .1f : 3 + n.power * .03f) +
+                               NpcRangedDamageBonus(w, n);
                 damage *= Game::EquipmentDamageTakenMultiplier(w.player);
                 w.player.health = std::max(0.f, w.player.health - damage);
                 GameAudio::Emit(GameAudio::Cue::PlayerHurt, w.player.p.x, w.player.p.y);
@@ -1000,7 +1186,7 @@ namespace Society
                 }
                 if (w.player.health <= 0)
                 {
-                    int stolen = std::min(w.society.gold, 1000000 - l.gold);
+                    int stolen = std::min(w.society.gold, SilverCap - l.gold);
                     w.society.gold -= stolen;
                     l.gold += stolen;
                     Record(w, Killed, n.id, 0, stolen);
@@ -1050,7 +1236,8 @@ namespace Society
                     {
                         l.goods = std::min(1000, l.goods + (n.ability == Game::Sense ? 3 : 2));
                         l.health = std::max(1.f, l.health - 7);
-                        l.maxHealth = std::min(200.f, l.maxHealth + .5f);
+                        const float cap = 200.f + w.society.villages[l.village].defenseTech * DefenseHealthPerLevel;
+                        l.maxHealth = std::min(cap, l.maxHealth + .5f);
                         n.power = std::min(100, n.power + 1);
                         n.echo[0] = std::min(1000000, n.echo[0] + 1);
                         Record(w, HuntCompleted, n.id, 0, 2);
@@ -1327,6 +1514,74 @@ namespace Society
         }
     }
 
+    inline void UpdateVillageEconomy(Game::World& w, bool playerPresent)
+    {
+        constexpr double techInterval = Game::DayDurationSeconds / 2;
+        const int playerVillage = playerPresent && w.player.health > 0 ? Game::VillageAt(w.player.p) : -1;
+        for (int index = 0; index < w.society.settledVillages; ++index)
+        {
+            auto& v = w.society.villages[index];
+            // Start a fresh interval on legacy loads. Time jumps never back-bill.
+            if (v.nextTaxAt == 0 || w.time >= v.nextTaxAt)
+            {
+                const bool due = v.nextTaxAt > 0;
+                v.nextTaxAt = w.time + Game::DayDurationSeconds;
+                if (due)
+                {
+                    const int before = v.treasury;
+                    for (auto& npc : w.npcs)
+                    {
+                        auto& life = npc.life;
+                        if (life.alive && life.village == index && life.gold > ResidentTaxReserve)
+                        {
+                            const int tax = std::min({ResidentTax, life.gold - ResidentTaxReserve,
+                                                      SilverCap - v.treasury});
+                            life.gold -= tax;
+                            v.treasury += tax;
+                        }
+                    }
+                    if (index == playerVillage && w.society.gold > PlayerLevyReserve)
+                    {
+                        const int levy = std::min({PlayerLevy, w.society.gold - PlayerLevyReserve,
+                                                   SilverCap - v.treasury});
+                        w.society.gold -= levy;
+                        v.treasury += levy;
+                    }
+                    if (v.treasury > before)
+                    {
+                        Record(w, TaxesCollected, v.headmanId, index, v.treasury - before);
+                    }
+                }
+            }
+            if (v.nextTechAt == 0 || w.time >= v.nextTechAt)
+            {
+                const bool due = v.nextTechAt > 0;
+                v.nextTechAt = w.time + techInterval;
+                // Raise the least-developed branch first, with a stable tie order.
+                const auto branches = {&v.armsTech, &v.defenseTech, &v.tradeTech};
+                auto* branch = *std::min_element(branches.begin(), branches.end(),
+                                                 [](const int* a, const int* b) { return *a < *b; });
+                const int cost = 120 + *branch * 80;
+                if (due && v.headmanId && *branch < VillageTechCap && v.treasury >= TreasuryReserve + cost)
+                {
+                    v.treasury -= cost;
+                    ++*branch;
+                    if (branch == &v.defenseTech)
+                    {
+                        for (auto& resident : w.npcs)
+                        {
+                            if (resident.life.alive && resident.life.village == index)
+                            {
+                                ApplyDefenseChange(resident.life, 1);
+                            }
+                        }
+                    }
+                    Record(w, VillageTechUpgraded, v.headmanId, index, cost);
+                }
+            }
+        }
+    }
+
     inline void Update(Game::World& w, double dt, bool playerPresent, int conversationNpc = 0)
     {
         if (!std::isfinite(dt) || dt <= 0)
@@ -1344,6 +1599,7 @@ namespace Society
             s.accumulator = std::max(0.0, s.accumulator - .1);
             s.elapsed += .1;
             ++s.ticks;
+            UpdateVillageEconomy(w, playerPresent);
             s.navigationBudget = 4;
             if (s.ticks % 10 == 0)
             {
@@ -1361,7 +1617,7 @@ namespace Society
                 if (village.production >= 20)
                 {
                     village.production -= 20;
-                    village.stock = std::min(1000, village.stock + 20);
+                    village.stock = std::min(1000, village.stock + 20 + 4 * village.tradeTech);
                     int index = (int)(&village - s.villages.data());
                     for (auto& n : w.npcs)
                     {
@@ -1614,10 +1870,17 @@ namespace Society
             L"\uce58\ub8cc",
             L"\ud3b8\uc9c0 \ub3c4\ucc29",
             L"\uc774\uc8fc \ucd9c\ubc1c",
-            L"\uc774\uc8fc \uc644\ub8cc"
+            L"\uc774\uc8fc \uc644\ub8cc",
+            L"\uc138\uae08 \uc9d5\uc218",
+            L"\uae30\uc220 \uc5f0\uad6c",
+            L"\uae08\uace0 \uc2b5\uaca9"
         };
         const std::wstring actor = e.actor == WildlifeKiller ? L"\uc57c\uc0dd\ub3d9\ubb3c"
                                                             : e.actor ? L"#" + std::to_wstring(e.actor) : L"\ub2f9\uc2e0";
+        if (e.kind >= TaxesCollected && e.kind <= TreasuryRaided)
+        {
+            return std::wstring(VillageName(e.other)) + L"  " + names[e.kind] + L"  " + std::to_wstring(e.amount);
+        }
         return actor + L"  " + names[e.kind] +
                (e.other ? L"  #" + std::to_wstring(e.other) : L"");
     }

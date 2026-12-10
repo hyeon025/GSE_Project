@@ -236,7 +236,10 @@ namespace Monitoring
             auto p = Game::VillageCenter(i);
             out << "{\"id\":" << i << ",\"name\":";
             String(out, Society::VillageName(i));
-            out << ",\"x\":" << p.x << ",\"y\":" << p.y << ",\"treasury\":" << w.society.villages[i].treasury
+            const auto& economy = w.society.villages[i];
+            out << ",\"x\":" << p.x << ",\"y\":" << p.y << ",\"treasury\":" << economy.treasury
+                << ",\"headmanId\":" << economy.headmanId << ",\"armsTech\":" << economy.armsTech
+                << ",\"defenseTech\":" << economy.defenseTech << ",\"tradeTech\":" << economy.tradeTech
                 << ",\"radius\":" << Society::VillageRadius << ",\"housingCapacity\":" << Society::HousingCapacity
                 << ",\"stock\":" << w.society.villages[i].stock << ",\"residents\":" << v.residents
                 << ",\"present\":" << v.present << ",\"injured\":" << v.injured << ",\"critical\":" << v.critical

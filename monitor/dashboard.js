@@ -7,7 +7,7 @@ const names = {
   goals: ["체력", "재산", "깨달음"],
   villages: ["잿빛 마을", "종탑 마을", "강변 마을", "안개숲 마을", "검은나루 마을"],
   abilities: ["육체", "감각", "정신", "운명", "물질", "생명"],
-  events: ["사냥 수확", "물품 판매", "물품 구매", "공격", "사망", "계승자 탄생", "깨달음", "치료", "편지 도착", "이주 출발", "이주 완료"],
+  events: ["사냥 수확", "물품 판매", "물품 구매", "공격", "사망", "계승자 탄생", "깨달음", "치료", "편지 도착", "이주 출발", "이주 완료", "세금 징수", "기술 발전", "금고 약탈"],
   characters: ["무인 마을", "약탈자 거점", "선량한 마을", "상업 마을", "구도자 마을", "혼합 마을"],
   moods: ["적막", "혼란", "궁핍", "불안", "평온"],
 };
@@ -262,6 +262,9 @@ function renderVillages() {
     rows.append(row);
     const detail = node("p");
     detail.append(node("b", villageName(v.id)));
+    if (Number.isInteger(v.headmanId)) {
+      detail.append(document.createTextNode(`이장 ${v.headmanId ? actor(v.headmanId) : "공석"} · 무기 ${number(v.armsTech)} · 방어 ${number(v.defenseTech)} · 교역 ${number(v.tradeTech)}`), node("br"));
+    }
     detail.append(document.createTextNode(`약탈 성향 ${number((v.averageRaidWeight ?? 0) * 100)}% · 약탈 성향 주민 ${number(v.raiders)} · 최근 사망 ${number(v.recentDeaths)} · 유통 소문 ${number(v.heardRumors)}`), node("br"));
     detail.append(document.createTextNode(v.jobs.map((count, i) => `${label(names.jobs, i)} ${number(count)}`).join(" · ")));
     detail.append(node("br"), document.createTextNode(`교전 ${number(v.engaged)} · ` + v.activities.map((count, i) => count ? `${label(names.activities, i)} ${number(count)}` : "").filter(Boolean).join(" · ")));
@@ -351,7 +354,7 @@ function renderDetail() {
 }
 
 function renderEvents() {
-  const kinds = {violent: [3, 4], economy: [0, 1, 2], life: [5, 6, 7]};
+  const kinds = {violent: [3, 4, 13], economy: [0, 1, 2, 11, 12, 13], life: [5, 6, 7]};
   const filter = $("event-kind").value;
   const rows = document.createDocumentFragment();
   const events = snapshot.events.filter((e) => filter === "all" || kinds[filter].includes(e.kind));
@@ -360,7 +363,7 @@ function renderEvents() {
     cell(row, `${number(e.time)}s`);
     cell(row, label(names.events, e.kind));
     cell(row, actor(e.actor));
-    cell(row, e.other ? actor(e.other) : "—");
+    cell(row, e.kind >= 11 && e.kind <= 13 ? villageName(e.other) : e.other ? actor(e.other) : "—");
     cell(row, number(e.amount));
     rows.append(row);
   }

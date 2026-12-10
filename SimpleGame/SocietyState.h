@@ -18,6 +18,11 @@ namespace Society
     constexpr double WalkingSpeed = 85;
     constexpr double VillageSpacing = WalkingSpeed * 20;
     constexpr double WorkInterval = 5;
+    constexpr int SilverCap = 1000000;
+    constexpr int VillageTechCap = 5;
+    constexpr int DefenseHealthPerLevel = 6;
+    constexpr int PlayerTreasuryLootCap = 45;
+    constexpr int NpcTreasuryLootCap = 24;
 
     inline const wchar_t* VillageName(int village)
     {
@@ -133,7 +138,10 @@ namespace Society
         AidGiven,
         LetterDelivered,
         MigrationStarted,
-        MigrationCompleted
+        MigrationCompleted,
+        TaxesCollected,
+        VillageTechUpgraded,
+        TreasuryRaided
     };
 
     struct News
@@ -179,6 +187,9 @@ namespace Society
         int treasury = 600, stock = 80;
         double production = 0;
         std::array<News, VillageCount> news;
+        int headmanId = 0;
+        int armsTech = 0, defenseTech = 0, tradeTech = 0;
+        double nextTaxAt = 0, nextTechAt = 0, nextRaidAt = 0;
     };
 
     struct Event
@@ -251,7 +262,8 @@ namespace Society
                      n.village < VillageCount && n.destination >= 0 && n.destination < VillageCount && n.gold >= 0 &&
                      n.gold <= 1000000 && n.goods >= 0 && n.goods <= 1000 && n.insight >= 0 && n.insight <= 10000 &&
                      n.target >= -1 && n.target <= count && n.parentId >= 0 && n.parentId <= count &&
-                     n.successorId >= 0 && n.successorId <= count && n.maxHealth >= 100 && n.maxHealth <= 200 &&
+                     n.successorId >= 0 && n.successorId <= count && n.maxHealth >= 100 &&
+                     n.maxHealth <= 200 + VillageTechCap * DefenseHealthPerLevel &&
                      n.health >= 0 && n.health <= n.maxHealth && (n.alive == (n.health > 0)) && n.raidWeight >= 0 &&
                      n.raidWeight <= 1 && n.cooldown >= 0 && n.cooldown <= 60 && std::isfinite(n.work) && n.work >= 0 &&
                      std::isfinite(n.birthAt) && n.birthAt >= 0;
@@ -283,12 +295,14 @@ namespace Society
 
     inline void Write(std::ostream& out, const State& s)
     {
-        out << "SOCIETY 4 " << s.initialized << ' ' << s.gold << ' ' << s.elapsed << ' ' << s.accumulator << ' '
+        out << "SOCIETY 5 " << s.initialized << ' ' << s.gold << ' ' << s.elapsed << ' ' << s.accumulator << ' '
             << s.playerCooldown << ' ' << s.ticks << ' ' << s.trades << ' ' << s.raids << ' ' << s.deaths << '\n';
         out << VillageCount << ' ' << s.settledVillages << '\n';
         for (const auto& v : s.villages)
         {
-            out << v.treasury << ' ' << v.stock << ' ' << v.production << '\n';
+            out << v.treasury << ' ' << v.stock << ' ' << v.production << ' ' << v.headmanId << ' '
+                << v.armsTech << ' ' << v.defenseTech << ' ' << v.tradeTech << ' '
+                << v.nextTaxAt << ' ' << v.nextTechAt << ' ' << v.nextRaidAt << '\n';
         }
         out << s.events.size() << '\n';
         for (const auto& e : s.events)
@@ -333,7 +347,7 @@ namespace Society
         int version;
         in >> magic >> version >> s.initialized >> s.gold >> s.elapsed >> s.accumulator >> s.playerCooldown >>
             s.ticks >> s.trades >> s.raids >> s.deaths;
-        if (!in || magic != "SOCIETY" || version < 1 || version > 4 || s.gold < 0 || s.gold > 1000000 ||
+        if (!in || magic != "SOCIETY" || version < 1 || version > 5 || s.gold < 0 || s.gold > SilverCap ||
             !std::isfinite(s.elapsed) || s.elapsed < 0 || !(s.accumulator >= 0 && s.accumulator < .101) ||
             !(s.playerCooldown >= 0 && s.playerCooldown <= 60))
         {
@@ -355,10 +369,23 @@ namespace Society
         {
             auto& v = s.villages[i];
             in >> v.treasury >> v.stock >> v.production;
-            if (!in || v.treasury < 0 || v.treasury > 1000000 || v.stock < 0 || v.stock > 1000 ||
+            if (!in || v.treasury < 0 || v.treasury > SilverCap || v.stock < 0 || v.stock > 1000 ||
                 !(v.production >= 0 && v.production < 20))
             {
                 return false;
+            }
+            if (version >= 5)
+            {
+                const auto validTech = [](int level) { return level >= 0 && level <= VillageTechCap; };
+                const auto validTime = [](double time) { return std::isfinite(time) && time >= 0; };
+                in >> v.headmanId >> v.armsTech >> v.defenseTech >> v.tradeTech >>
+                    v.nextTaxAt >> v.nextTechAt >> v.nextRaidAt;
+                if (!in || v.headmanId < 0 || v.headmanId > count ||
+                    !validTech(v.armsTech) || !validTech(v.defenseTech) || !validTech(v.tradeTech) ||
+                    !validTime(v.nextTaxAt) || !validTime(v.nextTechAt) || !validTime(v.nextRaidAt))
+                {
+                    return false;
+                }
             }
         }
         size_t size;
@@ -371,9 +398,14 @@ namespace Society
         {
             Event e;
             in >> e.time >> e.kind >> e.actor >> e.other >> e.amount;
-            if (!in || !(e.time >= 0 && e.time <= s.elapsed) || e.kind < HuntCompleted || e.kind > MigrationCompleted ||
-                (e.actor < 0 && e.actor != WildlifeKiller) || e.actor > count || e.other < 0 || e.other > count ||
-                e.amount < 0 || e.amount > 1000000)
+            const bool villageEvent = e.kind >= TaxesCollected;
+            if (!in || !(e.time >= 0 && e.time <= s.elapsed) || e.kind < HuntCompleted ||
+                e.kind > (version >= 5 ? TreasuryRaided : MigrationCompleted) ||
+                (e.actor < 0 && (villageEvent || e.actor != WildlifeKiller)) || e.actor > count ||
+                e.other < 0 || e.other > (villageEvent ? storedVillages - 1 : count) ||
+                e.amount < 0 || e.amount > SilverCap ||
+                (e.kind == TreasuryRaided && (e.amount == 0 ||
+                    e.amount > (e.actor == 0 ? PlayerTreasuryLootCap : NpcTreasuryLootCap))))
             {
                 return false;
             }
@@ -410,6 +442,7 @@ namespace Society
             }
         }
         s.layoutVersion = 0;
+        s.nextNews = 0;
         s.seeded.fill(0);
         for (int v = 0; v < s.settledVillages; ++v)
         {

@@ -103,7 +103,8 @@ public:
         WorldStoneNode,
         VillagePropNode,
         WorldGrassNode,
-        PlayerHomeNode
+        PlayerHomeNode,
+        VillageTreasuryNode
     };
 
     Game::Vec Project(Game::Vec p) const
@@ -674,6 +675,31 @@ public:
                 continue;
             }
             SyncVillageProps(scenery, village);
+            if (village < world.society.settledVillages)
+            {
+                Place(graph, {VillageTreasuryNode, village}, scenery, Society::VillageTreasuryPosition(village),
+                    village, [this](int index)
+                    {
+                        const auto point = Project({});
+                        r.CachedMesh(Renderer::MeshKind::VillageBuilding, 1000, (float)point.x, (float)point.y,
+                            zoom, 1.f, [this]
+                            {
+                                GameScene mesh(r, world);
+                                mesh.zoom = 1.f;
+                                const Color iron(.24f, .28f, .31f), gold(.77f, .57f, .25f);
+                                mesh.Prism(20, 15, 22, Color(.33f, .20f, .12f), Color(.46f, .29f, .16f), iron);
+                                mesh.Edge({-20, -15, 13}, {20, -15, 13}, 2.5f, gold);
+                                mesh.Edge({-20, 15, 13}, {-20, -15, 13}, 2.5f, gold);
+                                mesh.Edge({-20, -15, 22}, {20, -15, 22}, 2.f, gold);
+                                mesh.Edge({0, -15, 10}, {0, -15, 19}, 4.f, gold);
+                            });
+                        if (Game::Distance(world.player.p, Society::VillageTreasuryPosition(index)) <= 110)
+                        {
+                            r.Text((float)point.x - 26 * zoom, (float)point.y - 44 * zoom,
+                                   L"\ub9c8\uc744 \uae08\uace0", PixelUi::Gold(), 13);
+                        }
+                    });
+            }
             Place(
                 graph,
                 {VillageNode, village},
@@ -1014,7 +1040,7 @@ public:
         BuildRock(-22 * zoom, 4 * zoom, .6f, seed, alpha);
     }
 
-    static void SetNpcArt(Art::DrawRequest& request, const Game::Npc& npc)
+    void SetNpcArt(Art::DrawRequest& request, const Game::Npc& npc) const
     {
         request.assets = npc.artParts.empty() ? Art::Assets().Recipe((unsigned)npc.id) : npc.artParts;
         request.style = Art::Styles::Npc((unsigned)npc.id);
@@ -1023,6 +1049,17 @@ public:
             request.style.skin = (unsigned)npc.artPalettes[0];
             request.style.hair = (unsigned)npc.artPalettes[1];
             request.style.cloth = (unsigned)npc.artPalettes[2];
+        }
+        const auto* bow = Art::Assets().Part("Mainhand", 2);
+        if (bow && Society::NpcRangedWeaponTier(world, npc) > 0)
+        {
+            const auto hand = std::find_if(request.assets.begin(), request.assets.end(), [](const std::string& id)
+            {
+                const auto* part = Art::Assets().Find(id);
+                return part && part->slot == "Mainhand";
+            });
+            if (hand != request.assets.end()) *hand = bow->id;
+            else request.assets.push_back(bow->id);
         }
     }
 
@@ -1565,13 +1602,15 @@ public:
         {
             const auto& shot=world.worldShots[i];
             Place(graph,{WorldShotNode,(std::int64_t)i},root,{shot.p.x,shot.p.y},shot,
-                [this](const LevelOne::Projectile& p)
+                [this](const Game::WorldProjectile& p)
                 {
                     const auto head = Project({});
                     const auto tail = Project({-p.direction.x * 16, -p.direction.y * 16});
                     const float height = 26 * zoom;
+                    const auto* shooter = Society::Find(world, p.ownerNpcId);
+                    const bool upgraded = shooter && Society::NpcRangedWeaponTier(world, *shooter) >= 3;
                     r.ProjectileGlow((float)tail.x, (float)tail.y - height, (float)head.x, (float)head.y - height,
-                                     8 * zoom, Color(1.f, .66f, .22f));
+                                     8 * zoom, upgraded ? Color(.44f, .83f, 1.f) : Color(1.f, .66f, .22f));
                 },ActorLayer::Effects);
         }
         for(const auto& animal:world.wildlife)
