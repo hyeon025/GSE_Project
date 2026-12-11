@@ -438,7 +438,8 @@ function renderEvents() {
     cell(row, label(names.events, e.kind));
     cell(row, actor(e.actor));
     cell(row, e.kind >= 11 && e.kind <= 14 ? villageName(e.other) : e.other ? actor(e.other) : "—");
-    cell(row, number(e.amount));
+    const treasuryEvent = e.kind === 13 || e.kind === 14;
+    cell(row, treasuryEvent ? `은화 ${number(e.amount)}` : number(e.amount));
     rows.append(row);
   }
   if (events.length) $("events").replaceChildren(rows);

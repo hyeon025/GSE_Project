@@ -564,31 +564,44 @@ namespace Society
         int headmanId;
     };
 
+    inline int TreasuryWitness(const Game::World& w, int village, Game::Vec raider)
+    {
+        if (!TreasuryGuarded(w, village))
+        {
+            return 0;
+        }
+        const int id = w.society.villages[village].headmanId;
+        const auto& headman = w.npcs[id - 1];
+        return Game::Distance(headman.p, raider) <= TreasuryDetectionRange && ClearSegment(headman.p, raider) ? id : 0;
+    }
+
+    inline int CollectTreasuryFine(Game::World& w, int village, int actor, int& wallet)
+    {
+        auto& v = w.society.villages[village];
+        const int fine = std::min(TreasuryFineLimit, wallet);
+        wallet -= fine;
+        v.treasury = std::min(SilverCap, v.treasury + fine);
+        v.nextRaidAt = w.society.elapsed + TreasuryRaidCooldown;
+        Record(w, TreasuryFine, actor, village, fine);
+        return fine;
+    }
+
     inline TreasuryRaidResult AdvancePlayerTreasuryRaid(Game::World& w, int village, bool completed)
     {
         if (!CanRaidTreasury(w, village))
         {
             return { TreasuryRaidOutcome::Stopped, 0, 0 };
         }
-        auto& v = w.society.villages[village];
-        if (TreasuryGuarded(w, village))
+        if (const int witness = TreasuryWitness(w, village, w.player.p))
         {
-            const auto& headman = w.npcs[v.headmanId - 1];
-            if (Game::Distance(headman.p, w.player.p) <= TreasuryDetectionRange && ClearSegment(headman.p, w.player.p))
-            {
-                const int fine = std::min(TreasuryFineLimit, w.society.gold);
-                w.society.gold -= fine;
-                v.treasury = std::min(SilverCap, v.treasury + fine);
-                v.nextRaidAt = w.society.elapsed + TreasuryRaidCooldown;
-                Record(w, TreasuryFine, 0, village, fine);
-                return { TreasuryRaidOutcome::Caught, fine, headman.id };
-            }
+            const int fine = CollectTreasuryFine(w, village, 0, w.society.gold);
+            return { TreasuryRaidOutcome::Caught, fine, witness };
         }
         if (!completed)
         {
             return { TreasuryRaidOutcome::Pending, 0, 0 };
         }
-        const int amount = std::min(v.treasury / 2, SilverCap - w.society.gold);
+        const int amount = std::min(w.society.villages[village].treasury / 2, SilverCap - w.society.gold);
         TransferTreasuryLoot(w, village, 0, w.society.gold, amount);
         return { TreasuryRaidOutcome::Looted, amount, 0 };
     }
@@ -746,7 +759,7 @@ namespace Society
                 continue;
             }
             const auto& v = w.society.villages[target];
-            if (w.society.elapsed < v.nextRaidAt || v.treasury <= TreasuryReserve || TreasuryGuarded(w, target))
+            if (w.society.elapsed < v.nextRaidAt || v.treasury <= TreasuryReserve)
             {
                 continue;
             }
@@ -760,8 +773,15 @@ namespace Society
             }
             if (WithinTreasuryReach(n.p, target))
             {
-                const int amount = std::min(v.treasury / 2, SilverCap - life.gold);
-                TransferTreasuryLoot(w, target, n.id, life.gold, amount);
+                if (TreasuryWitness(w, target, n.p))
+                {
+                    CollectTreasuryFine(w, target, n.id, life.gold);
+                }
+                else
+                {
+                    const int amount = std::min(v.treasury / 2, SilverCap - life.gold);
+                    TransferTreasuryLoot(w, target, n.id, life.gold, amount);
+                }
             }
             UpdateTravelMotion(n, previous, approach);
             return true;

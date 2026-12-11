@@ -413,7 +413,7 @@ namespace Society
                 e.other < 0 || e.other > (villageEvent ? storedVillages - 1 : count) ||
                 e.amount < 0 || e.amount > SilverCap ||
                 (e.kind == TreasuryRaided && (e.amount == 0 || e.amount > lootLimit)) ||
-                (e.kind == TreasuryFine && (e.actor != 0 || e.amount > TreasuryFineLimit)))
+                (e.kind == TreasuryFine && e.amount > TreasuryFineLimit))
             {
                 return false;
             }

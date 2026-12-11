@@ -358,12 +358,9 @@ namespace
         assert(!Society::WithinTreasuryReach(obscured, 1));
 
         world.player.p = approach;
-        raider.p = approach;
         headman.p = Game::VillageHeadmanDesk(1);
         assert(Society::TreasuryGuarded(world, 1) && Society::NearbyTreasury(world) == 1);
         assert(Society::CanRaidTreasury(world, 1));
-        assert(!Society::TickTreasuryRaid(world, raider, .1));
-        assert(v.treasury == Society::TreasuryReserve + 11 && v.treasuryRumorUntil == 0);
         headman.p = Game::VillageHallRestSpot(1, 2);
         assert(Society::TreasuryGuarded(world, 1));
         headman.life.alive = false;
@@ -393,6 +390,84 @@ namespace
         world.society.elapsed = v.nextRaidAt;
         v.treasury = Society::TreasuryReserve;
         assert(!Society::TickTreasuryRaid(world, raider, .1));
+    }
+
+    void CheckNpcTreasuryFines()
+    {
+        Game::World world;
+        Society::Initialize(world);
+        auto& raider = world.npcs[1];
+        raider.life.job = Society::Raider;
+        raider.life.activity = Society::Wandering;
+        raider.life.gold = 30;
+        for (auto& village : world.society.villages) village.treasury = Society::TreasuryReserve;
+        auto& v = world.society.villages[1];
+        v.treasury += 11;
+        const int initialTreasury = v.treasury;
+        auto& headman = *Society::Find(world, v.headmanId);
+        headman.p = Game::VillageHeadmanDesk(1);
+        const auto approach = Game::VillageVaultApproach(1);
+        assert(Society::TreasuryGuarded(world, 1) && Society::ClearSegment(headman.p, approach) &&
+               Game::Distance(headman.p, approach) <= Society::TreasuryDetectionRange);
+        world.time = 25;
+        const auto eventCount = world.society.events.size();
+        const auto raids = world.society.raids;
+        const int playerGold = world.society.gold;
+
+        const auto doorway = Game::VillageHallInsideDoor(1);
+        raider.p = doorway;
+        assert(!Society::WithinTreasuryReach(raider.p, 1));
+        assert(Society::TickTreasuryRaid(world, raider, .1));
+        assert(Game::Distance(raider.p, doorway) > 0 && !Society::WithinTreasuryReach(raider.p, 1));
+        assert(raider.life.gold == 30 && v.treasury == initialTreasury && world.society.events.size() == eventCount);
+
+        raider.p = approach;
+        assert(Society::WithinTreasuryReach(raider.p, 1));
+        const int wallets[] = {30, 5, 0};
+        const int fines[] = {12, 5, 0};
+        for (int i = 0; i < 3; ++i)
+        {
+            world.society.elapsed = v.nextRaidAt;
+            raider.life.gold = wallets[i];
+            if (i == 1)
+            {
+                v.treasury = Society::SilverCap;
+                v.treasuryRumorUntil = world.time + 10;
+            }
+            const int treasuryBefore = v.treasury;
+            const double rumorBefore = v.treasuryRumorUntil;
+            assert(Society::TickTreasuryRaid(world, raider, .1));
+            assert(raider.life.gold == wallets[i] - fines[i] && world.society.gold == playerGold);
+            assert(v.treasury == std::min(Society::SilverCap, treasuryBefore + fines[i]));
+            assert(v.nextRaidAt == world.society.elapsed + Society::TreasuryRaidCooldown &&
+                   v.treasuryRumorUntil == rumorBefore && world.society.raids == raids);
+            assert(world.society.events.size() == eventCount + i + 1);
+            const auto fine = world.society.events.back();
+            assert(fine.kind == Society::TreasuryFine && fine.actor == raider.id && fine.other == 1 &&
+                   fine.amount == fines[i]);
+            assert(!Society::TickTreasuryRaid(world, raider, .1));
+            assert(raider.life.gold == wallets[i] - fines[i] && world.society.events.size() == eventCount + i + 1);
+        }
+
+        std::stringstream save;
+        Society::Write(save, world.society);
+        Society::State restored;
+        assert(Society::Read(save, restored, (int)world.npcs.size()));
+        assert(restored.events.size() == eventCount + 3);
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& fine = restored.events[eventCount + i];
+            assert(fine.kind == Society::TreasuryFine && fine.actor == raider.id && fine.other == 1 &&
+                   fine.amount == fines[i]);
+        }
+
+        headman.p = Game::VillageHallPoint(1, 30, 62);
+        assert(Society::TreasuryGuarded(world, 1) && !Society::ClearSegment(headman.p, approach));
+        world.society.elapsed = v.nextRaidAt;
+        v.treasury = initialTreasury;
+        assert(Society::TickTreasuryRaid(world, raider, .1));
+        assert(raider.life.gold == 55 && v.treasury == 56 && world.society.raids == raids + 1 &&
+               world.society.events.back().kind == Society::TreasuryRaided);
     }
 
     void CheckPlayerTreasuryRaid()
@@ -689,6 +764,7 @@ int main()
     CheckLegacyHallPosition();
     CheckTaxBalances();
     CheckTreasuryRaids();
+    CheckNpcTreasuryFines();
     CheckPlayerTreasuryRaid();
     CheckResearch();
     CheckSaveCompatibility();

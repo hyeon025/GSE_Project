@@ -116,10 +116,12 @@ int main()
     interaction.treasuryFine = 12;
     interaction.treasuryHeadmanId = living.id;
     Society::Record(hall, Society::TreasuryFine, 0, 0, 12);
+    Society::Record(hall, Society::TreasuryFine, living.id, 1, 5);
     hall.time += 21;
     json = Monitoring::Snapshot(hall, 124, 3, 4000, true, false, interaction);
     assert(json.find("\"treasuryFine\":12,\"treasuryHeadmanId\":1,\"treasuryFineLine\":\"") != std::string::npos);
     assert(json.find("\"kind\":14,\"actor\":0,\"other\":0,\"amount\":12") != std::string::npos);
+    assert(json.find("\"kind\":14,\"actor\":1,\"other\":1,\"amount\":5") != std::string::npos);
     assert(json.find("\"healthRecoveryPerSecond\":0,\"staminaRecoveryPerSecond\":0") != std::string::npos);
     assert(json.find("\"treasuryRumorLine\":") == std::string::npos);
 
