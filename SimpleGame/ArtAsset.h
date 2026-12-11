@@ -47,8 +47,10 @@ namespace Art
         std::vector<Triangle>
         Sample(const std::string& mesh, const std::string& clip, double seconds, bool loop = true, unsigned expression = 0) const;
         // Assemble selected meshes in caller order, sharing one skeleton evaluation.
+        // Seated samples the modular humanoid rig from its bind pose; clip, seconds and loop are ignored.
         std::vector<Triangle> SampleMeshes(
-            const std::vector<std::string>& meshes, const std::string& clip, double seconds, bool loop = true, unsigned expression = 0) const;
+            const std::vector<std::string>& meshes, const std::string& clip, double seconds,
+            bool loop = true, unsigned expression = 0, bool seated = false) const;
         Matrix Socket(const std::string& node, const std::string& clip, double seconds, bool loop = true) const;
 
     private:

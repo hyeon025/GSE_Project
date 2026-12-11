@@ -63,3 +63,7 @@ SM_ENV_Building_03_Market,environment,Building,3,천막과 진열대가 있는 �
 SM_ENV_Building_04_RuinedChapel,environment,Building,4,촛불이 남은 폐허 예배당,428,764,Exports/Environment/SM_ENV_Building_04_RuinedChapel.glb
 SM_ENV_Building_05_BellTower,environment,Building,5,낡은 마을 종탑,109,178,Exports/Environment/SM_ENV_Building_05_BellTower.glb
 SM_ENV_Building_06_TimberHouse,environment,Building,6,목골 주택,880,1360,Exports/Environment/SM_ENV_Building_06_TimberHouse.glb
+SM_ENV_Hall_Interior,environment,VillageHall,1,주민 회관 내부,65582,31906,Exports/VillageHall/SM_ENV_Hall_Interior.glb
+SM_ENV_Hall_Counter,environment,VillageHall,2,주민 회관 안내 데스크,4734,2542,Exports/VillageHall/SM_ENV_Hall_Counter.glb
+SM_ENV_Hall_Chair,environment,VillageHall,3,주민 회관 의자,2596,1390,Exports/VillageHall/SM_ENV_Hall_Chair.glb
+SM_ENV_Hall_Vault,environment,VillageHall,4,주민 회관 금고,4792,2596,Exports/VillageHall/SM_ENV_Hall_Vault.glb

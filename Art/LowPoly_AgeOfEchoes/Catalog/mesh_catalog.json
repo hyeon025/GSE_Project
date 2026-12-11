@@ -3617,6 +3617,166 @@
         "MAT_AR_Raid_Grass"
       ],
       "glb_file": "Prototypes/ArenaRefresh/Dressing/SM_ENV_AR_Raid_TrampledGrass.glb"
+    },
+    {
+      "asset_id": "SM_ENV_Hall_Interior",
+      "kind": "environment",
+      "slot": "VillageHall",
+      "index": 1,
+      "label_ko": "주민 회관 내부",
+      "vertices": 65582,
+      "triangles": 31906,
+      "bounds_m": [
+        [
+          -8.0,
+          -6.8,
+          -0.15
+        ],
+        [
+          8.0,
+          6.8,
+          2.1075
+        ]
+      ],
+      "materials": [
+        "MAT_Hall_Grout",
+        "MAT_Hall_Slate_1",
+        "MAT_Hall_Slate_4",
+        "MAT_Hall_Slate_0",
+        "MAT_Hall_Slate_2",
+        "MAT_Hall_Slate_3",
+        "MAT_Hall_Oak_2",
+        "MAT_Hall_OakGrain",
+        "MAT_Hall_Oak_1",
+        "MAT_Hall_Oak_4",
+        "MAT_Hall_Oak_0",
+        "MAT_Hall_Oak_3",
+        "MAT_Hall_Limestone_2",
+        "MAT_Hall_MidnightTeal",
+        "MAT_Hall_WovenTeal",
+        "MAT_Hall_OchreThread",
+        "MAT_Hall_LinenThread",
+        "MAT_Hall_FadedTeal",
+        "MAT_Hall_MadderThread",
+        "MAT_Hall_ForgedIron",
+        "MAT_Hall_PatinatedBrass",
+        "MAT_Hall_BurnishedBrass",
+        "MAT_Hall_Limestone_0",
+        "MAT_Hall_Limestone_3",
+        "MAT_Hall_Limestone_1",
+        "MAT_Hall_CutOak",
+        "MAT_Hall_SmokedOak",
+        "MAT_Hall_LanternAmber"
+      ],
+      "glb_file": "Exports/VillageHall/SM_ENV_Hall_Interior.glb"
+    },
+    {
+      "asset_id": "SM_ENV_Hall_Counter",
+      "kind": "environment",
+      "slot": "VillageHall",
+      "index": 2,
+      "label_ko": "주민 회관 안내 데스크",
+      "vertices": 4734,
+      "triangles": 2542,
+      "bounds_m": [
+        [
+          -1.2,
+          -0.35,
+          0.0
+        ],
+        [
+          1.2,
+          0.35,
+          1.652
+        ]
+      ],
+      "materials": [
+        "MAT_Hall_SmokedOak",
+        "MAT_Hall_Oak_2",
+        "MAT_Hall_Oak_0",
+        "MAT_Hall_CutOak",
+        "MAT_Hall_Oak_1",
+        "MAT_Hall_BurnishedBrass",
+        "MAT_Hall_MidnightTeal",
+        "MAT_Hall_Oak_3",
+        "MAT_Hall_PatinatedBrass",
+        "MAT_Hall_OakGrain",
+        "MAT_Hall_PaperEdge",
+        "MAT_Hall_Parchment",
+        "MAT_Hall_IronGallInk",
+        "MAT_Hall_MadderWax",
+        "MAT_Hall_ForgedIron",
+        "MAT_Hall_Keyhole",
+        "MAT_Hall_LanternAmber"
+      ],
+      "glb_file": "Exports/VillageHall/SM_ENV_Hall_Counter.glb"
+    },
+    {
+      "asset_id": "SM_ENV_Hall_Chair",
+      "kind": "environment",
+      "slot": "VillageHall",
+      "index": 3,
+      "label_ko": "주민 회관 의자",
+      "vertices": 2596,
+      "triangles": 1390,
+      "bounds_m": [
+        [
+          -0.45,
+          -0.45,
+          0.0
+        ],
+        [
+          0.45,
+          0.45,
+          1.35
+        ]
+      ],
+      "materials": [
+        "MAT_Hall_Oak_1",
+        "MAT_Hall_SmokedOak",
+        "MAT_Hall_CutOak",
+        "MAT_Hall_Oak_2",
+        "MAT_Hall_WovenTeal",
+        "MAT_Hall_OchreThread",
+        "MAT_Hall_MidnightTeal"
+      ],
+      "glb_file": "Exports/VillageHall/SM_ENV_Hall_Chair.glb"
+    },
+    {
+      "asset_id": "SM_ENV_Hall_Vault",
+      "kind": "environment",
+      "slot": "VillageHall",
+      "index": 4,
+      "label_ko": "주민 회관 금고",
+      "vertices": 4792,
+      "triangles": 2596,
+      "bounds_m": [
+        [
+          -1.0,
+          -0.75,
+          0.0
+        ],
+        [
+          1.0,
+          0.75,
+          1.1
+        ]
+      ],
+      "materials": [
+        "MAT_Hall_ForgedIron",
+        "MAT_Hall_SmokedOak",
+        "MAT_Hall_CutOak",
+        "MAT_Hall_Oak_1",
+        "MAT_Hall_Oak_2",
+        "MAT_Hall_Oak_0",
+        "MAT_Hall_Oak_3",
+        "MAT_Hall_Oak_4",
+        "MAT_Hall_BurnishedBrass",
+        "MAT_Hall_HammeredIron",
+        "MAT_Hall_PatinatedBrass",
+        "MAT_Hall_Keyhole"
+      ],
+      "glb_file": "Exports/VillageHall/SM_ENV_Hall_Vault.glb"
     }
   ]
 }

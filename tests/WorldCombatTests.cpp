@@ -86,10 +86,31 @@ void CheckResidentTargetingRules()
     noShot();
 }
 
+void CheckHallCombatBoundary()
+{
+    Game::World world;
+    world.time = 60;
+    world.player.p = Game::VillageHallInsideDoor(0);
+    world.wildlife.emplace_back();
+    auto& wolf = world.wildlife.back();
+    wolf.actor.p = Game::VillageHallEntrance(0);
+    assert(!NpcNavigation::Clear(world.player.p, wolf.actor.p));
+    assert(!WorldCombat::Fire(world, true));
+
+    const auto direction = WorldCombat::FireProjectile(world, world.player.p, wolf.actor.p, 20.f, 0);
+    assert(direction.y < 0);
+    WorldCombat::Update(world, .1f, false);
+    assert(world.worldShots.empty() && wolf.health == wolf.maxHealth);
+
+    wolf.actor.p = Game::VillageHallCenter(0);
+    assert(WorldCombat::Fire(world, true));
+}
+
 int main()
 {
     CheckResidentCombat();
     CheckResidentTargetingRules();
+    CheckHallCombatBoundary();
     Game::World w;w.levelOne.active=false;w.player.p={0,0};
     Game::Animal wolf;wolf.actor.p={100,0};wolf.actor.home=wolf.actor.p;
     w.wildlife.push_back(wolf);

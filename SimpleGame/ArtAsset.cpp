@@ -242,24 +242,66 @@ namespace Art
             cgltf_free(data);
         }
 
-        std::vector<Mat> Pose(const std::string& name, double seconds, bool loop) const
+        static void Pitch(cgltf_node& node, float degrees)
         {
-            if (!std::isfinite(seconds))
+            const float halfAngle = degrees * (3.14159265f / 360);
+            const float s = std::sin(halfAngle), c = std::cos(halfAngle);
+            const auto* q = node.rotation;
+            // Apply the pitch in the parent frame, preserving the authored bone orientation.
+            const float rotated[] = {
+                c * q[0] + s * q[3], c * q[1] - s * q[2],
+                c * q[2] + s * q[1], c * q[3] - s * q[0]
+            };
+            std::copy(rotated, rotated + 4, node.rotation);
+            node.has_rotation = 1;
+        }
+
+        static void SeatHumanoid(std::vector<cgltf_node>& nodes)
+        {
+            const auto rig = std::find_if(nodes.begin(), nodes.end(), [](const cgltf_node& node)
+            {
+                return Name(node.name) == "RIG_NPC_Humanoid_v1";
+            });
+            if (rig == nodes.end()) return;
+
+            for (auto& node : nodes)
+            {
+                const auto name = Name(node.name);
+                if (name == "pelvis")
+                {
+                    // Leave room for the thickness of the thighs above the ~0.47 m seat.
+                    node.translation[1] = .55f;
+                }
+                else if (name == "thigh.L" || name == "thigh.R") Pitch(node, -90);
+                else if (name == "shin.L" || name == "shin.R") Pitch(node, 90);
+                else if (name == "skirt.L" || name == "skirt.R") Pitch(node, -66);
+                else if (name == "upper_arm.L" || name == "upper_arm.R") Pitch(node, -8);
+                else if (name == "forearm.L" || name == "forearm.R") Pitch(node, -48);
+            }
+        }
+
+        std::vector<Mat> Pose(const std::string& name, double seconds, bool loop, bool seated = false) const
+        {
+            if (!seated && !std::isfinite(seconds))
             {
                 throw std::runtime_error("Non-finite animation time");
             }
             std::vector<cgltf_node> nodes(data->nodes, data->nodes + data->nodes_count);
             int clip = -1;
-            for (size_t i = 0; i < clips.size(); ++i)
+            if (seated)
             {
-                if (clips[i].name == name)
-                {
-                    clip = (int)i;
-                }
+                SeatHumanoid(nodes);
             }
-            if (!name.empty() && clip < 0)
+            else if (!name.empty())
             {
-                throw std::runtime_error("Animation clip not found: " + name);
+                for (size_t i = 0; i < clips.size(); ++i)
+                {
+                    if (clips[i].name == name) clip = (int)i;
+                }
+                if (clip < 0)
+                {
+                    throw std::runtime_error("Animation clip not found: " + name);
+                }
             }
             if (clip >= 0)
             {
@@ -596,10 +638,11 @@ namespace Art
     }
 
     std::vector<Triangle> Model::SampleMeshes(
-        const std::vector<std::string>& meshes, const std::string& clip, double seconds, bool loop, unsigned expression) const
+        const std::vector<std::string>& meshes, const std::string& clip, double seconds,
+        bool loop, unsigned expression, bool seated) const
     {
         auto& m = *impl;
-        auto world = m.Pose(clip, seconds, loop);
+        auto world = m.Pose(clip, seconds, loop, seated);
         std::vector<std::vector<Mat>> palettes(m.data->skins_count);
         for (size_t s = 0; s < palettes.size(); ++s)
         {

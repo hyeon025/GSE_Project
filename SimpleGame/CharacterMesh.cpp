@@ -208,21 +208,32 @@ namespace CharacterMesh
         Tint cloth = appearance.player ? Tint{.29f, .36f, .34f} : abilities[std::min(5u, appearance.ability)];
         Tint leather = {.23f, .18f, .14f}, boots = {.15f, .14f, .12f}, skin = {.61f, .46f, .35f};
         Tint steel = {.48f, .52f, .53f}, linen = {.48f, .47f, .40f};
+        const bool seated = appearance.pose == CharacterMotion::SeatedPose;
         float gait = appearance.pose < 8 ? std::sin(appearance.pose * 6.2831853f / 8) : 0;
-        float bob = appearance.pose < 8 ? std::abs(gait) * .65f : 0;
+        float bob = seated ? -8.f : appearance.pose < 8 ? std::abs(gait) * .65f : 0;
         for (int side : {-1, 1})
         {
             float stride = gait * side * 4.2f;
             Vec hip = {side * 3.4f, 0, 25 + bob};
             Vec knee = {side * 3.6f, stride * .55f, 14.5f + bob};
             Vec ankle = {side * 3.8f, stride, 4 + std::max(0.f, stride) * .35f};
+            if (seated)
+            {
+                knee = {side * 3.6f, -10, hip.z};
+                ankle.y = -10;
+            }
             model.Limb(hip, knee, 3.0f, cloth);
             model.Limb(knee, ankle, 2.2f, boots, .05f);
             model.Ellipsoid({ankle.x, ankle.y - 1.7f, ankle.z - 1.3f}, {2.4f, 4.0f, 2.1f}, boots, .08f);
             Vec shoulder = {side * 7.2f, 0, 41 + bob};
             Vec elbow = {side * 8.5f, -stride * .65f, 32 + bob};
             Vec hand = {side * 8.5f, -1 - stride, 25 + bob};
-            if (appearance.crossbow)
+            if (seated)
+            {
+                elbow.y = -2;
+                hand = {side * 5.2f, -8, 21};
+            }
+            else if (appearance.crossbow)
             {
                 elbow.y = -3;
                 hand = {side * 5.f, -6, 30 + bob};
@@ -248,6 +259,7 @@ namespace CharacterMesh
         model.Ellipsoid({0, -2.1f, 43.0f + bob}, {3.2f, 2.2f, 1.4f}, linen, .01f);
         model.Limb({-5, -3.2f, 41 + bob}, {4, -4.0f, 27 + bob}, .65f, leather);
         model.Ellipsoid({-5, -3.0f, 37 + bob}, {.8f, .6f, 1.1f}, abilities[std::min(5u, appearance.ability)], .24f);
+        if (seated) return model.Finish();
         if (appearance.crossbow)
         {
             model.Limb({0, -8, 25 + bob}, {0, -8, 36 + bob}, 1.0f, leather, .08f);

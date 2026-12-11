@@ -217,9 +217,10 @@ namespace Monitoring
         out << ",\"hitRecoverySeconds\":";
         Number(out, w.society.playerHitRecovery);
         out << ",\"gold\":" << w.society.gold << ",\"deaths\":" << w.deaths << ",\"x\":";
-        Number(out, combat ? combat->p.x : w.player.p.x);
+        const auto playerPosition = Game::HallWorldPosition(w.player.p);
+        Number(out, combat ? combat->p.x : playerPosition.x);
         out << ",\"y\":";
-        Number(out, combat ? combat->p.y : w.player.p.y);
+        Number(out, combat ? combat->p.y : playerPosition.y);
         out << "},\"combat\":{\"active\":" << (combat != nullptr) << ",\"story\":" << w.storyBattle.active
             << ",\"phase\":" << (combat ? combat->phase : -1) << ",\"encounter\":" << (combat ? combat->encounter : 0)
             << ",\"storedFieldAlive\":" << AliveEnemies(w.levelOne)
@@ -308,9 +309,10 @@ namespace Monitoring
             out << "},\"origin\":" << n.origin
                 << ",\"originDeathId\":" << n.originDeathId << ",\"parentId\":" << l.parentId
                 << ",\"successorId\":" << l.successorId << ",\"x\":";
-            Number(out, n.p.x);
+            const auto worldPosition = Game::HallWorldPosition(n.p);
+            Number(out, worldPosition.x);
             out << ",\"y\":";
-            Number(out, n.p.y);
+            Number(out, worldPosition.y);
             out << '}';
         }
         out << "],\"events\":[";

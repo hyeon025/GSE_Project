@@ -42,6 +42,21 @@ namespace Society
         return names[goal];
     }
 
+    inline int NearestVillage(Game::Vec p)
+    {
+        const int hall = Game::VillageHallAt(p);
+        if (hall >= 0) return hall;
+        int result = 0;
+        for (int i = 1; i < VillageCount; ++i)
+        {
+            if (Game::Distance(p, Game::VillageCenter(i)) < Game::Distance(p, Game::VillageCenter(result)))
+            {
+                result = i;
+            }
+        }
+        return result;
+    }
+
     inline void Record(Game::World& w, int kind, int actor, int other = 0, int amount = 0)
     {
         auto& s = w.society;
@@ -60,14 +75,7 @@ namespace Society
             Game::Vec position = other > 0 && other <= (int)w.npcs.size() ? w.npcs[other - 1].p : w.player.p;
             rumor.x = position.x;
             rumor.y = position.y;
-            for (int v = 1; v < VillageCount; ++v)
-            {
-                if (Game::Distance(position, Game::VillageCenter(v)) <
-                    Game::Distance(position, Game::VillageCenter(rumor.village)))
-                {
-                    rumor.village = v;
-                }
-            }
+            rumor.village = NearestVillage(position);
             for (const auto& n : w.npcs)
             {
                 if (n.life.alive && n.id != actor && n.id != other && Game::Distance(n.p, position) < 180)
@@ -101,19 +109,6 @@ namespace Society
         w.dirty = true;
     }
 
-    inline int NearestVillage(Game::Vec p)
-    {
-        int result = 0;
-        for (int i = 1; i < VillageCount; ++i)
-        {
-            if (Game::Distance(p, Game::VillageCenter(i)) < Game::Distance(p, Game::VillageCenter(result)))
-            {
-                result = i;
-            }
-        }
-        return result;
-    }
-
     constexpr double TreasuryReach = 40;
     constexpr double TreasuryRaidCooldown = 90;
     constexpr int TreasuryReserve = 100;
@@ -126,8 +121,7 @@ namespace Society
         {
             return {};
         }
-        const auto center = Game::VillageCenter(village);
-        return {center.x - 45, center.y - 40};
+        return Game::VillageVaultCenter(village);
     }
 
     inline Game::Npc* Find(Game::World& w, int id)
@@ -135,18 +129,24 @@ namespace Society
         return id > 0 && id <= (int)w.npcs.size() ? &w.npcs[id - 1] : nullptr;
     }
 
+    inline bool IsHeadman(const Game::World& w, const Game::Npc& n)
+    {
+        return n.id > 0 && n.life.village >= 0 && n.life.village < w.society.settledVillages &&
+            w.society.villages[n.life.village].headmanId == n.id;
+    }
+
     inline void EnsureHeadman(Game::World& w, int village)
     {
         auto& id = w.society.villages[village].headmanId;
         const auto* incumbent = Find(w, id);
-        if (incumbent && incumbent->life.alive && incumbent->life.village == village)
+        if (incumbent && incumbent->life.alive && incumbent->life.village == village && incumbent->life.movingTo < 0)
         {
             return;
         }
         int successor = 0;
         for (const auto& resident : w.npcs)
         {
-            if (resident.life.alive && resident.life.village == village &&
+            if (resident.life.alive && resident.life.village == village && resident.life.movingTo < 0 &&
                 resident.id > 0 && (!successor || resident.id < successor))
             {
                 successor = resident.id;
@@ -269,16 +269,31 @@ namespace Society
         }
         if (w.society.layoutVersion < VillageLayoutVersion)
         {
-            const bool relocateResidents = w.society.layoutVersion < 2;
+            const int oldLayoutVersion = w.society.layoutVersion;
+            const bool relocateResidents = oldLayoutVersion < 2;
+            w.player.p = Game::RelocateFromPreviousHall(w.player.p, oldLayoutVersion);
+            w.player.checkpoint = Game::RelocateFromPreviousHall(w.player.checkpoint, oldLayoutVersion);
+            w.player.hallSeat = -1;
+            if (w.disaster.Active(w.time) && !Game::Walkable(w.disaster.position))
+            {
+                w.disaster.position = Game::RelocateFromPreviousHall(w.disaster.position, 0);
+            }
             for (auto& n : w.npcs)
             {
                 if (n.life.houseLot >= 0)
                 {
+                    const auto previousHome = n.home;
                     n.home = Game::HouseEntrance(n.life.village, n.life.houseLot);
-                    if (n.life.alive && relocateResidents)
+                    const bool atMovedHome = Game::Distance(previousHome, n.home) > 1 &&
+                        Game::Distance(n.p, previousHome) <= 12;
+                    if (n.life.alive && (relocateResidents || atMovedHome))
                     {
                         n.p = n.home;
                     }
+                }
+                if (n.life.alive && oldLayoutVersion >= 4)
+                {
+                    n.p = Game::RelocateFromPreviousHall(n.p, oldLayoutVersion);
                 }
                 n.life.navigation = Navigation();
                 n.life.routine = Routine();
@@ -452,6 +467,11 @@ namespace Society
 
     inline bool ClearSegment(Game::Vec a, Game::Vec b)
     {
+        const int hall = Game::VillageHallAt(a);
+        if (hall != Game::VillageHallAt(b) || (hall >= 0 && !NpcNavigation::Clear(a, b)))
+        {
+            return false;
+        }
         int steps = std::max(1, (int)std::ceil(Game::Distance(a, b) / 8));
         for (int i = 1; i <= steps; ++i)
         {
@@ -466,8 +486,34 @@ namespace Society
 
     inline bool WithinTreasuryReach(Game::Vec p, int village)
     {
-        const auto chest = VillageTreasuryPosition(village);
-        return Game::Distance(p, chest) <= TreasuryReach && ClearSegment(p, chest);
+        if (village < 0 || village >= VillageCount)
+        {
+            return false;
+        }
+        const auto approach = Game::VillageVaultApproach(village);
+        return Game::Distance(p, approach) <= TreasuryReach && Game::VillageHallInterior(p, village) && Game::Walkable(p) &&
+            NpcNavigation::Clear(p, approach);
+    }
+
+    inline bool HallResidentVisible(int observerHall, Game::Vec resident)
+    {
+        return observerHall == Game::VillageHallAt(resident);
+    }
+
+    inline bool TreasuryGuarded(const Game::World& w, int village)
+    {
+        if (village < 0 || village >= w.society.settledVillages)
+        {
+            return false;
+        }
+        const int id = w.society.villages[village].headmanId;
+        if (id <= 0 || id > (int)w.npcs.size())
+        {
+            return false;
+        }
+        const auto& headman = w.npcs[id - 1];
+        return headman.id == id && headman.life.alive && headman.life.village == village &&
+            Game::VillageHallInterior(headman.p, village) && Game::Walkable(headman.p);
     }
 
     inline int NearbyTreasury(const Game::World& w)
@@ -494,7 +540,8 @@ namespace Society
             return false;
         }
         const auto& v = w.society.villages[village];
-        return v.treasury > 0 && w.society.elapsed >= v.nextRaidAt && WithinTreasuryReach(w.player.p, village);
+        return v.treasury > 0 && w.society.elapsed >= v.nextRaidAt && WithinTreasuryReach(w.player.p, village) &&
+            !TreasuryGuarded(w, village);
     }
 
     inline void TransferTreasuryLoot(Game::World& w, int village, int actor, int& wallet, int amount)
@@ -503,6 +550,7 @@ namespace Society
         v.treasury -= amount;
         wallet += amount;
         v.nextRaidAt = w.society.elapsed + TreasuryRaidCooldown;
+        v.treasuryRumorUntil = w.time + Game::DayDurationSeconds;
         ++w.society.raids;
         Record(w, TreasuryRaided, actor, village, amount);
     }
@@ -519,13 +567,40 @@ namespace Society
         return true;
     }
 
+    inline double TravelDistance(Game::Vec from, Game::Vec to)
+    {
+        const int fromHall = Game::VillageHallAt(from);
+        const int toHall = Game::VillageHallAt(to);
+        if (fromHall == toHall) return Game::Distance(from, to);
+        const double exitDistance = fromHall < 0 ? 0 : Game::Distance(from, Game::VillageHallInsideDoor(fromHall));
+        const double enterDistance = toHall < 0 ? 0 : Game::Distance(to, Game::VillageHallInsideDoor(toHall));
+        return exitDistance + Game::Distance(Game::HallWorldPosition(from), Game::HallWorldPosition(to)) + enterDistance;
+    }
+
+    inline void UpdateTravelMotion(Game::Npc& n, Game::Vec previous, Game::Vec goal, bool running = false)
+    {
+        const int hall = Game::VillageHallAt(n.p);
+        if (hall != Game::VillageHallAt(previous))
+        {
+            n.motion.Stop();
+            return;
+        }
+        if (hall != Game::VillageHallAt(goal))
+        {
+            goal = hall < 0 ? Game::HallWorldPosition(goal) : Game::VillageHallInsideDoor(hall);
+        }
+        n.motion.Update(goal.x - n.p.x, goal.y - n.p.y, n.p.x - previous.x, n.p.y - previous.y, running);
+    }
+
     inline bool Move(Game::Npc& n, Game::Vec goal, double dt, int* searchBudget = nullptr,
                      double speed = 0, bool useVillageRoute = true, double arrivalDistance = 12)
     {
         if (!std::isfinite(dt) || dt <= 0 || !Game::FinitePosition(goal)) return false;
         auto& nav = n.life.navigation;
         nav.retry = std::max(0.0, nav.retry-dt);
-        if (Game::Distance(n.p,goal) < arrivalDistance)
+        const int fromHall = Game::VillageHallAt(n.p);
+        const int toHall = Game::VillageHallAt(goal);
+        if (fromHall == toHall && Game::Distance(n.p,goal) < arrivalDistance)
         {
             nav.points.clear();nav.next=0;nav.routeVillage=-1;
             return true;
@@ -535,8 +610,17 @@ namespace Society
             nav.valid=true;nav.goalX=goal.x;nav.goalY=goal.y;
             nav.points.clear();nav.next=0;nav.routeVillage=-1;nav.retry=0;nav.failures=0;
         }
-        Game::Vec leg=goal;
-        const int destination=useVillageRoute ? Game::VillageAt(goal) : -1;
+        Game::Vec leg = goal;
+        Game::Vec portalExit;
+        bool usePortal = fromHall != toHall;
+        if (usePortal)
+        {
+            const bool leaving = fromHall >= 0;
+            const int hall = leaving ? fromHall : toHall;
+            leg = leaving ? Game::VillageHallInsideDoor(hall) : Game::VillageHallEntrance(hall);
+            portalExit = leaving ? Game::VillageHallEntrance(hall) : Game::VillageHallInsideDoor(hall);
+        }
+        const int destination = useVillageRoute && fromHall < 0 ? Game::VillageAt(leg) : -1;
         if (!n.life.target && destination>=0)
         {
             if (nav.routeVillage>=0 && Game::Distance(n.p,Game::VillageCenter(nav.routeVillage))<18)
@@ -565,6 +649,7 @@ namespace Society
             }
             if(nav.routeVillage>=0)
             {
+                usePortal = false;
                 leg=Game::VillageCenter(nav.routeVillage);
                 // Individual road lanes, still inside the generation-cleared corridor.
                 double lane=((int)(Game::Hash(n.id,17,631)%7)-3)*3.0;
@@ -606,14 +691,21 @@ namespace Society
             n.p=next;remaining-=step;
             if(step>=distance-1e-6) ++nav.next;
         }
-        return Game::Distance(n.p,goal)<arrivalDistance;
+        if (usePortal && nav.next == nav.points.size() && Game::Distance(n.p, leg) < .01)
+        {
+            n.p = portalExit;
+            nav = {};
+            // The next leg starts on the next tick, regardless of the remaining movement budget.
+            return Game::VillageHallAt(n.p) == toHall && Game::Distance(n.p, goal) < arrivalDistance;
+        }
+        return fromHall == toHall && Game::Distance(n.p, goal) < arrivalDistance;
     }
 
     inline bool TickTreasuryRaid(Game::World& w, Game::Npc& n, double dt)
     {
         auto& life = n.life;
         if (life.job != Raider || life.target || life.activity == Recovering || life.gold >= SilverCap ||
-            n.id == w.story.childId || n.id == w.player.spouseId)
+            IsHeadman(w, n) || n.id == w.story.childId || n.id == w.player.spouseId)
         {
             return false;
         }
@@ -628,17 +720,17 @@ namespace Society
                 continue;
             }
             const auto& v = w.society.villages[target];
-            if (w.society.elapsed < v.nextRaidAt || v.treasury <= TreasuryReserve)
+            if (w.society.elapsed < v.nextRaidAt || v.treasury <= TreasuryReserve || TreasuryGuarded(w, target))
             {
                 continue;
             }
-            const auto chest = VillageTreasuryPosition(target);
+            const auto approach = Game::VillageVaultApproach(target);
             const auto previous = n.p;
             life.activity = Raiding;
             life.work = 0;
             if (!WithinTreasuryReach(n.p, target))
             {
-                Move(n, chest, dt, &w.society.navigationBudget);
+                Move(n, approach, dt, &w.society.navigationBudget, 0, true, .5);
             }
             if (WithinTreasuryReach(n.p, target))
             {
@@ -646,7 +738,7 @@ namespace Society
                                              SilverCap - life.gold});
                 TransferTreasuryLoot(w, target, n.id, life.gold, amount);
             }
-            n.motion.Update(chest.x - n.p.x, chest.y - n.p.y, n.p.x - previous.x, n.p.y - previous.y);
+            UpdateTravelMotion(n, previous, approach);
             return true;
         }
         return false;
@@ -802,7 +894,7 @@ namespace Society
         }
     }
 
-    inline void Decide(Game::World& w, Game::Npc& n, bool playerPresent)
+    inline void Decide(Game::World& w, Game::Npc& n, bool playerPresent, bool allowRaiding = true)
     {
         auto& l = n.life;
         if (l.health < l.maxHealth * .35f || (l.goal == Vitality && l.health < l.maxHealth * .9f))
@@ -815,7 +907,7 @@ namespace Society
         l.goal = (l.job == Seeker || (l.insight < 10 && n.echo[3] > n.echo[5])) ? Insight : Wealth;
         bool unsolicited = l.playerProvoked <= 0;
         if (l.target == -1 && (!playerPresent || Game::Distance(n.p, w.player.p) > 180 || l.playerChase >= 6 ||
-                               Game::Distance(n.p, n.home) > VillageRadius + 360 ||
+                               TravelDistance(n.p, n.home) > VillageRadius + 360 ||
                                (unsolicited && (w.society.playerRaidGrace > 0 || Game::VillageAt(w.player.p) >= 0 ||
                                                 w.society.gold <= 0))))
         {
@@ -834,7 +926,7 @@ namespace Society
                 l.target = 0;
             }
         }
-        if (!l.target && (l.raidWeight > .6f || l.job == Guardian))
+        if (!l.target && ((allowRaiding && l.raidWeight > .6f) || l.job == Guardian))
         {
             double best = -1;
             for (const auto& target : w.npcs)
@@ -874,7 +966,7 @@ namespace Society
         }
         if (l.target)
         {
-            l.activity = l.job == Guardian ? Patrolling : l.raidWeight > .6f ? Raiding : Defending;
+            l.activity = l.job == Guardian ? Patrolling : allowRaiding && l.raidWeight > .6f ? Raiding : Defending;
             return;
         }
         if (l.goods >= 6 && l.job != Merchant)
@@ -910,6 +1002,53 @@ namespace Society
             if(Game::Walkable(p)) return p;
         }
         return Game::Walkable(center) ? center : n.home;
+    }
+
+    inline double HallVisitHour(int id)
+    {
+        return 8.5 + (id % 12) * .65;
+    }
+
+    inline void ScheduleHallVisit(const Game::World& w, Game::Npc& n)
+    {
+        auto& routine = n.life.routine;
+        const double day = std::floor(w.time / Game::DayDurationSeconds);
+        const double hour = Game::WorldHour(w.time);
+        const double start = HallVisitHour(n.id);
+        if (routine.leisureRemaining > 0 || routine.hallVisitDay == day || hour < start || hour >= start + 1.1)
+        {
+            return;
+        }
+        const int village = n.life.village;
+        if (TravelDistance(n.p, Game::VillageHallEntrance(village)) > 700)
+        {
+            return;
+        }
+        constexpr int seatCount = Game::VillageHallSeatCount;
+        for (int i = 0; i < seatCount; ++i)
+        {
+            const int index = (n.id + i) % seatCount;
+            if (Game::ActiveHallSeat(w.player) == index && Game::VillageHallInterior(w.player.p, village))
+            {
+                continue;
+            }
+            const auto seat = Game::VillageHallRestSpot(village, index);
+            const bool occupied = std::any_of(w.npcs.begin(), w.npcs.end(), [&](const Game::Npc& other)
+            {
+                if (other.id == n.id || !other.life.alive || other.life.village != village) return false;
+                const auto& visit = other.life.routine;
+                return visit.leisureRemaining > 0 && visit.leisureX == seat.x && visit.leisureY == seat.y;
+            });
+            if (occupied) continue;
+            routine.hallVisitDay = day;
+            // The shorter break timer starts once this resident reaches the bench.
+            routine.leisureRemaining = 26;
+            routine.leisureX = seat.x;
+            routine.leisureY = seat.y;
+            routine.strolling = true;
+            ++routine.sequence;
+            return;
+        }
     }
 
     inline void BeginLeisure(Game::Npc& n)
@@ -959,11 +1098,16 @@ namespace Society
             return;
         }
         auto* spouse = Find(w, w.player.spouseId);
-        if (!spouse || !spouse->life.alive || spouse->returningHome || spouse->wildlifeReaction.Active())
+        if (!spouse || !spouse->life.alive || spouse->returningHome || spouse->wildlifeReaction.Active() ||
+            IsHeadman(w, *spouse))
         {
             return;
         }
         const auto player = w.player.p;
+        if (Game::VillageHallAt(player) >= 0 || Game::VillageHallAt(spouse->p) >= 0)
+        {
+            return;
+        }
         const double distance = Game::Distance(player, spouse->p);
         if (distance <= Game::SpouseMaximumDistance)
         {
@@ -973,7 +1117,7 @@ namespace Society
         for (double radius = Game::SpouseMaximumDistance - 18; radius >= 0; radius -= 18)
         {
             const Game::Vec point(player.x + direction.x * radius, player.y + direction.y * radius);
-            if (Game::Walkable(point))
+            if (Game::Walkable(point) && Game::VillageHallAt(point) < 0)
             {
                 spouse->p = point;
                 spouse->life.navigation = {};
@@ -1019,7 +1163,8 @@ namespace Society
 
         constexpr double walkSpeed = 66, hurrySpeed = 140;
         const auto home = Game::NightHome(w, npc);
-        const double distance = Game::Distance(npc.p, home);
+        const double distance = TravelDistance(npc.p, home);
+        const bool atHome = Game::VillageHallAt(npc.p) == Game::VillageHallAt(home) && distance < 12;
         const double timeLeft = (Game::HomeDeadlineHour - hour) * Game::DayDurationSeconds / 24;
         // Allow for detours around buildings and time waiting for a path search.
         const double travelEstimate = distance * 1.5 / walkSpeed + 3;
@@ -1033,10 +1178,10 @@ namespace Society
         life.target = 0;
         const bool deadlinePassed = hour >= Game::HomeDeadlineHour ||
             (hour < 7 && w.time >= Game::DayDurationSeconds);
-        if (distance < 12 || deadlinePassed)
+        if (atHome || deadlinePassed)
         {
             // Resolve unfinished routes at the deadline, including when loading a late save.
-            if (life.activity != Resting || distance >= 12) FinishHomeReturn(npc, home);
+            if (life.activity != Resting || !atHome) FinishHomeReturn(npc, home);
             life.health = std::min(life.maxHealth, life.health + (float)(dt * 2));
             return true;
         }
@@ -1051,10 +1196,30 @@ namespace Society
         }
         else
         {
-            const auto dx = npc.p.x - previous.x, dy = npc.p.y - previous.y;
-            npc.motion.Update(dx, dy, dx, dy, speed > walkSpeed * 1.25);
+            UpdateTravelMotion(npc, previous, home, speed > walkSpeed * 1.25);
         }
         return true;
+    }
+
+    inline double HeadmanErrandHour(int village)
+    {
+        return 11.0 + village * .75;
+    }
+
+    inline void TickHeadmanDuty(Game::World& w, Game::Npc& n, double dt)
+    {
+        const int village = n.life.village;
+        const double start = HeadmanErrandHour(village);
+        const double hour = Game::WorldHour(w.time);
+        const bool onErrand = hour >= start && hour < start + 2;
+        const auto goal = onErrand ? Game::VillageShopEntrance(village) : Game::VillageHeadmanDesk(village);
+        const auto previous = n.p;
+        n.followingPlayer = false;
+        n.life.work = 0;
+        const bool arrived = Move(n, goal, dt, &w.society.navigationBudget, 48, true, 5);
+        n.life.activity = arrived ? Patrolling : Travelling;
+        const auto facingPoint = arrived && !onErrand ? Game::Vec(n.p.x, n.p.y - 1) : goal;
+        UpdateTravelMotion(n, previous, facingPoint);
     }
 
     inline void TickNpc(Game::World& w, Game::Npc& n, double dt, bool playerPresent, bool talking = false)
@@ -1073,7 +1238,8 @@ namespace Society
         {
             return;
         }
-        if (talking && n.id == w.player.spouseId)
+        const bool headman = IsHeadman(w, n);
+        if (talking && n.id == w.player.spouseId && !headman)
         {
             n.motion.Update(w.player.p.x - n.p.x, w.player.p.y - n.p.y, 0, 0);
             return;
@@ -1087,11 +1253,13 @@ namespace Society
             n.motion.Update(w.player.p.x - n.p.x, w.player.p.y - n.p.y, 0, 0);
             return;
         }
-        if (n.id == w.player.spouseId)
+        if (n.id == w.player.spouseId && !headman)
         {
-            const double distance = Game::Distance(n.p, w.player.p);
+            const int npcHall = Game::VillageHallAt(n.p);
+            const int playerHall = Game::VillageHallAt(w.player.p);
+            const double distance = TravelDistance(n.p, w.player.p);
             const double threshold = n.followingPlayer ? Game::SpouseSettleDistance : Game::SpouseFollowDistance;
-            const bool shouldFollow = playerPresent && distance > threshold;
+            const bool shouldFollow = playerPresent && (npcHall != playerHall || distance > threshold);
             if (n.followingPlayer != shouldFollow) l.navigation = {};
             n.followingPlayer = shouldFollow;
             if (w.player.indoors || n.followingPlayer)
@@ -1101,9 +1269,9 @@ namespace Society
                 l.activity = Travelling;
                 const double catchUpSpeed = (distance - Game::SpouseFollowDistance) * .5;
                 const double speed = 108 + std::min(40.0, std::max(0.0, catchUpSpeed));
-                Move(n, w.player.p, dt, &w.society.navigationBudget, speed, w.player.indoors);
-                const auto dx = n.p.x - previous.x, dy = n.p.y - previous.y;
-                n.motion.Update(dx, dy, dx, dy, speed >= 120);
+                Move(n, w.player.p, dt, &w.society.navigationBudget, speed,
+                     w.player.indoors || npcHall >= 0 || playerHall >= 0);
+                UpdateTravelMotion(n, previous, w.player.p, speed >= 120);
                 return;
             }
         }
@@ -1143,10 +1311,15 @@ namespace Society
                 l.movingTo = -1;
                 l.migrationCooldown = w.society.elapsed + 180;
             }
-            n.motion.Update(goal.x - n.p.x, goal.y - n.p.y, n.p.x - previous.x, n.p.y - previous.y);
+            UpdateTravelMotion(n, previous, goal);
             return;
         }
-        Decide(w, n, playerPresent);
+        Decide(w, n, playerPresent, !headman);
+        if (headman && !l.target && l.activity != Recovering)
+        {
+            TickHeadmanDuty(w, n, dt);
+            return;
+        }
         if (TickTreasuryRaid(w, n, dt))
         {
             return;
@@ -1163,7 +1336,8 @@ namespace Society
         {
             auto* victim = Find(w, l.target);
             goal = victim ? victim->p : w.player.p;
-            if (Game::Distance(n.p, goal) > 25 || !ClearSegment(n.p, goal))
+            if (Game::Distance(n.p, goal) > 25 || Game::VillageHallAt(n.p) != Game::VillageHallAt(goal) ||
+                !ClearSegment(n.p, goal))
             {
                 Move(n, goal, dt, &w.society.navigationBudget);
             }
@@ -1200,7 +1374,8 @@ namespace Society
         {
             goal=TaskPoint(n);
             bool urgent=l.activity==Recovering;
-            bool journey=l.activity==Travelling && Game::Distance(n.p,goal)>80 && routine.leisureRemaining<=0;
+            if (!urgent) ScheduleHallVisit(w, n);
+            bool journey=l.activity==Travelling && TravelDistance(n.p,goal)>80 && routine.leisureRemaining<=0;
             if(!urgent && !journey)
             {
                 routine.workRemaining=std::max(0.0,routine.workRemaining-dt);
@@ -1211,9 +1386,18 @@ namespace Society
                     routine.leisureRemaining=std::max(0.0,routine.leisureRemaining-dt);
                     l.activity=routine.strolling ? Wandering : Resting;
                     goal={routine.leisureX,routine.leisureY};
-                    if(routine.strolling && Move(n,goal,dt,&w.society.navigationBudget)) routine.strolling=false;
+                    const bool hallVisit = Game::VillageHallInterior(goal, l.village);
+                    if (routine.strolling && Move(n, goal, dt, &w.society.navigationBudget, 0, true, hallVisit ? 3 : 12))
+                    {
+                        routine.strolling = false;
+                        if (hallVisit)
+                        {
+                            routine.leisureRemaining = 4 + Game::Hash(n.id, (int)routine.sequence, 719) % 9;
+                            l.activity = Resting;
+                        }
+                    }
                     l.work=0;
-                    n.motion.Update(goal.x-n.p.x,goal.y-n.p.y,n.p.x-previous.x,n.p.y-previous.y);
+                    UpdateTravelMotion(n, previous, goal);
                     return;
                 }
             }
@@ -1301,7 +1485,7 @@ namespace Society
                 l.work = 0;
             }
         }
-        n.motion.Update(goal.x - n.p.x, goal.y - n.p.y, n.p.x - previous.x, n.p.y - previous.y);
+        UpdateTravelMotion(n, previous, goal);
     }
 
     inline void ExchangeNews(Game::World& w)
@@ -1450,7 +1634,8 @@ namespace Society
                     }
                 }
             }
-            if (life.movingTo >= 0 || life.target || life.migrationCooldown > s.elapsed || npc.id == w.story.childId)
+            if (life.movingTo >= 0 || life.target || life.migrationCooldown > s.elapsed ||
+                npc.id == w.story.childId || IsHeadman(w, npc))
             {
                 continue;
             }
@@ -1813,6 +1998,7 @@ namespace Society
         auto* n = Find(w, id);
         if (!n || !n->life.alive || w.society.playerCooldown > 0 || Game::Distance(n->p, w.player.p) > 65 ||
             Game::ResidentIndoors(w, *n) ||
+            !HallResidentVisible(Game::VillageHallAt(w.player.p), n->p) ||
             !ClearSegment(w.player.p, n->p) || (id == w.story.childId && !w.story.childComplete))
         {
             return false;

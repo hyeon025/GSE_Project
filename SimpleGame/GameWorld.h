@@ -225,6 +225,7 @@ namespace Game
         int spouseId = 0;
         bool indoors = false;
         Vec roomPosition;
+        int hallSeat = -1;
         std::array<int, InventoryCapacity> inventory = {};
         std::array<bool, EquipmentItemCount> ownedEquipment = {};
         std::array<int, EquipmentSlotCount> equipped = {};
@@ -624,7 +625,7 @@ namespace Game
         }
         if (cx == -1 && cy == 0)
         {
-            s.p = Vec(-75, 30);
+            s.p = Vec(-56, -115);
             s.kind = Wounded;
             s.ability = Matter;
         }
@@ -676,6 +677,332 @@ namespace Game
         return Vec(grid[index][0] * Society::VillageSpacing, grid[index][1] * Society::VillageSpacing);
     }
 
+    constexpr double VillageHallHalfWidth = 160, VillageHallHalfDepth = 136;
+    constexpr double VillageHallCutawayHeight = 43;
+    constexpr double VillageHallDoorHalfWidth = 26;
+    constexpr double VillageHallExteriorHalfWidth = 72, VillageHallExteriorHalfDepth = 42, VillageHallExteriorHeight = 112;
+    constexpr double VillageHallRoomOriginY = 8000000, VillageHallRoomSpacing = 960;
+    constexpr int VillageHallSeatCount = 3;
+    constexpr double VillageVaultHalfWidth = 20, VillageVaultHalfDepth = 15, VillageVaultHeight = 22;
+
+    inline Vec VillageHallExterior(int village)
+    {
+        // Occupy one side of the central square and leave the through roads open.
+        const auto center = VillageCenter(village);
+        return {center.x - 192, center.y + 192};
+    }
+
+    inline Vec VillageHallCenter(int village)
+    {
+        // Use disjoint coordinates for public rooms so the larger floor does not block outdoor movement.
+        return {0, VillageHallRoomOriginY + village * VillageHallRoomSpacing};
+    }
+
+    inline Vec VillageHallPoint(int village, double x, double y)
+    {
+        const auto hall = VillageHallCenter(village);
+        return {hall.x + x, hall.y + y};
+    }
+
+    inline Vec VillageHallEntrance(int village)
+    {
+        const auto center = VillageHallExterior(village);
+        return {center.x, center.y - VillageHallExteriorHalfDepth - 19};
+    }
+
+    inline Vec VillageHallInsideDoor(int village)
+    {
+        return VillageHallPoint(village, 0, -VillageHallHalfDepth + 21);
+    }
+
+    inline bool VillageHallInterior(Vec p, int village)
+    {
+        const auto hall = VillageHallCenter(village);
+        return std::abs(p.x - hall.x) < VillageHallHalfWidth && std::abs(p.y - hall.y) < VillageHallHalfDepth;
+    }
+
+    inline int VillageHallAt(Vec p)
+    {
+        if (std::abs(p.x) >= VillageHallHalfWidth || p.y <= VillageHallRoomOriginY - VillageHallHalfDepth ||
+            p.y >= VillageHallRoomOriginY + (Society::VillageCount - 1) * VillageHallRoomSpacing + VillageHallHalfDepth)
+        {
+            return -1;
+        }
+        for (int village = 0; village < Society::VillageCount; ++village)
+        {
+            if (VillageHallInterior(p, village))
+            {
+                return village;
+            }
+        }
+        return -1;
+    }
+
+    inline Vec HallWorldPosition(Vec p)
+    {
+        const int hall = VillageHallAt(p);
+        return hall >= 0 ? VillageHallEntrance(hall) : p;
+    }
+
+    inline float VillageHallDefaultZoom(float width, float height)
+    {
+        const auto bounds = IsometricView::GroundHalfExtents({VillageHallHalfWidth, VillageHallHalfDepth});
+        return (float)std::min(width / (bounds.x * 2 + 20),
+            height / (bounds.y * 2 + VillageHallCutawayHeight * IsometricView::HeightScale + 20));
+    }
+
+    inline float VillageHallZoom(float width, float height, float requested)
+    {
+        const float fit = VillageHallDefaultZoom(width, height);
+        const float close = std::max(width / 560.f, height / 330.f) * 1.32f;
+        return std::max(fit, std::min(close, requested));
+    }
+
+    inline Vec VillageHallCamera(Vec player, int village, double screenWidth, double screenHeight, double zoom)
+    {
+        const auto center = VillageHallCenter(village);
+        const auto bounds = IsometricView::GroundHalfExtents({VillageHallHalfWidth, VillageHallHalfDepth});
+        const auto screen = IsometricView::Project({player.x - center.x, player.y - center.y, 0});
+        const auto limit = [](double value, double low, double high)
+        {
+            return low <= high ? std::max(low, std::min(high, value)) : (low + high) * .5;
+        };
+        const double height = screenHeight / zoom;
+        const double halfWidth = screenWidth / (2 * zoom);
+        const auto offset = IsometricView::GroundFromScreen({
+            limit(screen.x, -bounds.x - 10 + halfWidth, bounds.x + 10 - halfWidth),
+            limit(screen.y, -bounds.y - VillageHallCutawayHeight * IsometricView::HeightScale - 10 +
+                height * IsometricView::AnchorY, bounds.y + 10 - height * (1 - IsometricView::AnchorY))
+        });
+        return {center.x + offset.x, center.y + offset.y};
+    }
+
+    inline Vec RelocateFromPreviousHall(Vec position, int oldLayoutVersion)
+    {
+        if (oldLayoutVersion >= 4)
+        {
+            for (int hall = 0; hall < Society::VillageCount; ++hall)
+            {
+                const bool expanded = oldLayoutVersion >= 5;
+                const auto village = VillageCenter(hall);
+                const auto exterior = VillageHallExterior(hall);
+                const double x = position.x - (expanded ? exterior.x : village.x - 120);
+                const double y = position.y - (expanded ? exterior.y : village.y + 180);
+                if (std::abs(x) < (expanded ? VillageHallHalfWidth : 104) &&
+                    std::abs(y) < (expanded ? VillageHallHalfDepth : 80))
+                {
+                    const auto translated = VillageHallPoint(hall, x, y);
+                    return Walkable(translated) ? translated : VillageHallInsideDoor(hall);
+                }
+            }
+        }
+        if (Walkable(position))
+        {
+            return position;
+        }
+        for (int ring = 1; ring <= 10; ++ring)
+        {
+            for (int y = -ring; y <= ring; ++y)
+            {
+                for (int x = -ring; x <= ring; ++x)
+                {
+                    if (std::max(std::abs(x), std::abs(y)) != ring) continue;
+                    const Vec candidate(position.x + x * 16, position.y + y * 16);
+                    if (VillageHallAt(candidate) < 0 && Walkable(candidate)) return candidate;
+                }
+            }
+        }
+        return position;
+    }
+
+    struct HallFixture { double x, y, halfWidth, halfDepth, height; };
+
+    constexpr double VillageHallWall = 4;
+    constexpr double VillageHallFrontSpan = (VillageHallHalfWidth - VillageHallDoorHalfWidth) * .5;
+    constexpr double VillageHallFrontPost = VillageHallDoorHalfWidth + VillageHallFrontSpan;
+    constexpr HallFixture VillageHallWalls[] = {
+        {-VillageHallHalfWidth + VillageHallWall, 0, VillageHallWall, VillageHallHalfDepth, 22},
+        {VillageHallHalfWidth - VillageHallWall, 0, VillageHallWall, VillageHallHalfDepth, 22},
+        {0, VillageHallHalfDepth - VillageHallWall, VillageHallHalfWidth - 7, VillageHallWall, 22},
+        {-VillageHallFrontPost, -VillageHallHalfDepth + VillageHallWall, VillageHallFrontSpan, VillageHallWall, 10},
+        {VillageHallFrontPost, -VillageHallHalfDepth + VillageHallWall, VillageHallFrontSpan, VillageHallWall, 10}
+    };
+    constexpr HallFixture VillageHallVault{-104, 58, VillageVaultHalfWidth, VillageVaultHalfDepth, VillageVaultHeight};
+    constexpr HallFixture VillageHallCounter{4, 51, 24, 7, 25};
+
+    inline HallFixture VillageHallChair(int seat)
+    {
+        return {110, -46. + seat * 44, 9, 9, 14};
+    }
+
+    template<class Test>
+    inline bool VillageHallBlocked(int village, Test test)
+    {
+        for (const auto& wall : VillageHallWalls)
+        {
+            if (test(VillageHallPoint(village, wall.x, wall.y), wall.halfWidth, wall.halfDepth))
+            {
+                return true;
+            }
+        }
+        for (auto fixture : {VillageHallVault, VillageHallCounter})
+        {
+            if (test(VillageHallPoint(village, fixture.x, fixture.y), fixture.halfWidth, fixture.halfDepth))
+            {
+                return true;
+            }
+        }
+        for (int seat = 0; seat < VillageHallSeatCount; ++seat)
+        {
+            const auto chair = VillageHallChair(seat);
+            if (test(VillageHallPoint(village, chair.x, chair.y), chair.halfWidth, chair.halfDepth))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    inline Vec VillageVaultCenter(int village)
+    {
+        return VillageHallPoint(village, VillageHallVault.x, VillageHallVault.y);
+    }
+
+    inline Vec VillageVaultApproach(int village)
+    {
+        return VillageHallPoint(village, VillageHallVault.x, VillageHallVault.y - 27);
+    }
+
+    inline Vec VillageHeadmanDesk(int village)
+    {
+        return VillageHallPoint(village, VillageHallCounter.x, VillageHallCounter.y + 18);
+    }
+
+    inline Vec VillageHallRestSpot(int village, int seat)
+    {
+        const auto chair = VillageHallChair(seat);
+        return VillageHallPoint(village, chair.x - 17, chair.y);
+    }
+
+    inline Vec VillageHallChairPosition(int village, int seat)
+    {
+        const auto chair = VillageHallChair(seat);
+        return VillageHallPoint(village, chair.x, chair.y);
+    }
+
+    inline int ActiveHallSeat(const Player& p)
+    {
+        if (p.indoors || p.hallSeat < 0 || p.hallSeat >= VillageHallSeatCount)
+        {
+            return -1;
+        }
+        const int hall = VillageHallAt(p.p);
+        return hall >= 0 && Distance(p.p, VillageHallRestSpot(hall, p.hallSeat)) < 2 ? p.hallSeat : -1;
+    }
+
+    inline int ResidentHallSeat(const Npc& npc, int village)
+    {
+        const auto& visit = npc.life.routine;
+        if (village < 0 || npc.life.activity != Society::Resting || visit.strolling || visit.leisureRemaining <= 0)
+        {
+            return -1;
+        }
+        for (int seat = 0; seat < VillageHallSeatCount; ++seat)
+        {
+            const auto spot = VillageHallRestSpot(village, seat);
+            if (visit.leisureX == spot.x && visit.leisureY == spot.y && Distance(npc.p, spot) < 4)
+            {
+                return seat;
+            }
+        }
+        return -1;
+    }
+
+    inline int NearbyHallDoor(const World& w)
+    {
+        const auto& p = w.player;
+        if (p.indoors)
+        {
+            return -1;
+        }
+        const int hall = VillageHallAt(p.p);
+        if (hall >= 0)
+        {
+            return Distance(p.p, VillageHallInsideDoor(hall)) <= 24 ? hall : -1;
+        }
+        for (int v = 0; v < w.society.settledVillages; ++v)
+        {
+            if (Distance(p.p, VillageHallEntrance(v)) <= 26)
+            {
+                return v;
+            }
+        }
+        return -1;
+    }
+
+    inline bool UseHallDoor(World& w)
+    {
+        const int hall = NearbyHallDoor(w);
+        if (hall < 0)
+        {
+            return false;
+        }
+        auto& p = w.player;
+        p.p = VillageHallInterior(p.p, hall) ? VillageHallEntrance(hall) : VillageHallInsideDoor(hall);
+        p.hallSeat = -1;
+        w.dirty = true;
+        return true;
+    }
+
+    inline int NearbyHallChair(const World& w)
+    {
+        const int hall = VillageHallAt(w.player.p);
+        if (w.player.indoors || hall < 0)
+        {
+            return -1;
+        }
+        int result = -1;
+        double nearest = 17;
+        for (int seat = 0; seat < VillageHallSeatCount; ++seat)
+        {
+            const auto spot = VillageHallRestSpot(hall, seat);
+            const double distance = Distance(w.player.p, spot);
+            if (distance >= nearest)
+            {
+                continue;
+            }
+            const bool taken = std::any_of(w.npcs.begin(), w.npcs.end(), [&](const Npc& npc)
+            {
+                const auto& visit = npc.life.routine;
+                return npc.life.alive && visit.leisureRemaining > 0 && visit.leisureX == spot.x && visit.leisureY == spot.y;
+            });
+            if (!taken)
+            {
+                result = seat;
+                nearest = distance;
+            }
+        }
+        return result;
+    }
+
+    inline bool UseHallChair(World& w)
+    {
+        if (ActiveHallSeat(w.player) >= 0)
+        {
+            w.player.hallSeat = -1;
+            return true;
+        }
+        const int seat = NearbyHallChair(w);
+        if (seat < 0)
+        {
+            return false;
+        }
+        w.player.hallSeat = seat;
+        w.player.p = VillageHallRestSpot(VillageHallAt(w.player.p), seat);
+        w.dirty = true;
+        return true;
+    }
+
     inline Vec HuntingGround(int index)
     {
         Vec p = VillageCenter(index);
@@ -690,7 +1017,7 @@ namespace Game
 
     inline Vec VillageBuilding(int village, int building)
     {
-        static const Vec offsets[] = {Vec(-145, 70), Vec(145, 65), Vec(65, -145)};
+        static const Vec offsets[] = {Vec(-380, -112), Vec(145, 65), Vec(65, -145)};
         Vec p = VillageCenter(village);
         return Vec(p.x + offsets[building].x, p.y + offsets[building].y);
     }
@@ -725,7 +1052,42 @@ namespace Game
     }
 
     constexpr double BuildingHalfWidth = 33, BuildingHalfDepth = 28;
-    constexpr double HouseSpacing = 190, HouseExtent = HouseSpacing * 4 + 68;
+    constexpr double HouseSpacing = 190;
+    constexpr int HouseOuterRow = 8;
+    constexpr double HouseOuterRowOffset = 805;
+    constexpr double HouseExtent = HouseOuterRowOffset + BuildingHalfWidth + 4;
+
+    struct HouseCell { int x, y; };
+
+    // Keep the original lot IDs when clearing houses around the civic square.
+    constexpr HouseCell CivicSquareHouseCells[] = {{2, 4}, {2, 5}, {3, 5}, {4, 5}, {2, 3}};
+
+    inline bool HasHouseCell(int x, int y)
+    {
+        if (y == HouseOuterRow)
+        {
+            return x >= 2 && x <= 6;
+        }
+        if (x < 0 || x >= 8 || y < 0 || y >= 8 ||
+            ((x == 3 || x == 4) && (y == 3 || y == 4)))
+        {
+            return false;
+        }
+        for (const auto& cell : CivicSquareHouseCells)
+        {
+            if (cell.x == x && cell.y == y)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    inline Vec HouseCellPosition(Vec center, int x, int y)
+    {
+        return {center.x + (x - 3.5) * HouseSpacing,
+                center.y + (y == HouseOuterRow ? HouseOuterRowOffset : (y - 3.5) * HouseSpacing)};
+    }
 
     inline Vec HousePosition(int village, int lot)
     {
@@ -739,8 +1101,18 @@ namespace Game
         {
             cell += 2;
         }
-        Vec c = VillageCenter(village);
-        return Vec(c.x + (cell % 8 - 3.5) * HouseSpacing, c.y + (cell / 8 - 3.5) * HouseSpacing);
+        const auto center = VillageCenter(village);
+        const int x = cell % 8, y = cell / 8;
+        int outerX = 2;
+        for (const auto& moved : CivicSquareHouseCells)
+        {
+            if (moved.x == x && moved.y == y)
+            {
+                return HouseCellPosition(center, outerX, HouseOuterRow);
+            }
+            ++outerX;
+        }
+        return HouseCellPosition(center, x, y);
     }
 
     inline Vec HouseEntrance(int village, int lot)
@@ -878,6 +1250,11 @@ namespace Game
 
     inline int VillageAt(Vec p)
     {
+        const int hall = VillageHallAt(p);
+        if (hall >= 0)
+        {
+            return hall;
+        }
         int village = -1;
         double closest = Society::VillageRadius;
         for (int i = 0; i < Society::VillageCount; ++i)
@@ -921,7 +1298,10 @@ namespace Game
                 for (auto prop : placements)
                 {
                     prop.position = Vec(center.x + prop.position.x, center.y + prop.position.y);
-                    if (Road(prop.position) < 32)
+                    const auto hall = VillageHallExterior(v);
+                    if (Road(prop.position) < 32 ||
+                        (std::abs(prop.position.x - hall.x) < VillageHallExteriorHalfWidth + prop.halfWidth + 8 &&
+                         prop.position.y > hall.y - 120 && prop.position.y < hall.y + VillageHallExteriorHalfDepth + prop.halfDepth + 8))
                     {
                         continue;
                     }
@@ -947,6 +1327,7 @@ namespace Game
 
     inline bool SiteHasClearance(Vec p)
     {
+        if (VillageHallAt(p) >= 0) return false;
         constexpr double margin = 12;
         // At the scene's 20 units/m, cottage and smithy roofs reach about 104 units.
         // Cover their overhangs and the legacy fallback roof at the market.
@@ -967,13 +1348,18 @@ namespace Game
             return false;
         }
 
-        const double villageExtent = 3.5 * HouseSpacing + houseWidth + margin + houseHeight * roofRay.y;
+        const double villageExtent = HouseOuterRowOffset + houseWidth + margin + houseHeight * roofRay.y;
         for (int v = 0; v < Society::VillageCount; ++v)
         {
             const Vec center = VillageCenter(v);
             if (std::abs(p.x - center.x) > villageExtent || std::abs(p.y - center.y) > villageExtent)
             {
                 continue;
+            }
+            if (behindBuilding(VillageHallExterior(v), VillageHallExteriorHalfWidth + 6,
+                               VillageHallExteriorHalfDepth + 6, VillageHallExteriorHeight))
+            {
+                return false;
             }
             for (int lot = 0; lot < Society::HousingCapacity; ++lot)
             {
@@ -1014,8 +1400,8 @@ namespace Game
         }
         static const auto offsets = []
         {
-            // Search nearest first on a 16-unit grid, within 128 units of the raw position.
-            constexpr int radius = 8;
+            // The expanded hall can cover a site's entire original 128-unit search area.
+            constexpr int radius = 16;
             std::vector<Key> result;
             for (int y = -radius; y <= radius; ++y)
             {
@@ -1129,6 +1515,14 @@ namespace Game
 
     inline bool Walkable(Vec p)
     {
+        const int room = VillageHallAt(p);
+        if (room >= 0)
+        {
+            return !VillageHallBlocked(room, [&](Vec place, double w, double d)
+                {
+                    return std::abs(p.x - place.x) < w && std::abs(p.y - place.y) < d;
+                });
+        }
         const auto home = PlayerHouseCenter();
         if (std::abs(p.x - home.x) < 39 && std::abs(p.y - home.y) < 35)
         {
@@ -1136,7 +1530,14 @@ namespace Game
         }
         for (int v = 0; v < Society::VillageCount; ++v)
         {
-            Vec relative(p.x - VillageCenter(v).x, p.y - VillageCenter(v).y);
+            const Vec center = VillageCenter(v);
+            const Vec relative(p.x - center.x, p.y - center.y);
+            const auto hall = VillageHallExterior(v);
+            if (std::abs(p.x - hall.x) < VillageHallExteriorHalfWidth &&
+                std::abs(p.y - hall.y) < VillageHallExteriorHalfDepth)
+            {
+                return false;
+            }
             if (std::abs(relative.x) < 275 && std::abs(relative.y) < 275)
             {
                 for (const auto& prop : VillageProps(v))
@@ -1151,11 +1552,12 @@ namespace Game
             if (std::abs(relative.x) < HouseExtent && std::abs(relative.y) < HouseExtent)
             {
                 int cellX = (int)std::round(relative.x / HouseSpacing + 3.5);
-                int cellY = (int)std::round(relative.y / HouseSpacing + 3.5);
-                if (cellX >= 0 && cellX < 8 && cellY >= 0 && cellY < 8 &&
-                    !((cellX == 3 || cellX == 4) && (cellY == 3 || cellY == 4)))
+                const double outerRowSeam = (3.5 * HouseSpacing + HouseOuterRowOffset) * .5;
+                const int cellY = relative.y >= outerRowSeam ? HouseOuterRow :
+                    (int)std::round(relative.y / HouseSpacing + 3.5);
+                if (HasHouseCell(cellX, cellY))
                 {
-                    Vec house(VillageCenter(v).x + (cellX - 3.5) * HouseSpacing, VillageCenter(v).y + (cellY - 3.5) * HouseSpacing);
+                    const auto house = HouseCellPosition(center, cellX, cellY);
                     if (std::abs(p.x - house.x) < BuildingHalfWidth && std::abs(p.y - house.y) < BuildingHalfDepth)
                     {
                         return false;
@@ -1303,6 +1705,7 @@ namespace Game
         std::uniform_int_distribution<int> innateAbility(Body, AbilityCount - 1);
         const auto rebirthAbility = static_cast<Ability>(innateAbility(rebirthRandom));
         w.player.indoors = false;
+        w.player.hallSeat = -1;
         Story::DeathRecord record;
         record.id = ++w.deaths;
         record.cause = cause;

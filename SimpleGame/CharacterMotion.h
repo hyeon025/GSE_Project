@@ -33,6 +33,7 @@ struct CharacterMotion
     bool moving = false;
     bool sprinting = false;
     static constexpr unsigned IdlePose = 8;
+    static constexpr unsigned SeatedPose = 9;
     static constexpr double Cycle = 6.283185307179586;
     // Gameplay strides in world units. Keep the existing actor speeds and map scale.
     static constexpr double WalkStride = 85, RunStride = 92;

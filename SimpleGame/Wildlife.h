@@ -351,7 +351,8 @@ namespace Wildlife
                 auto* resident=Society::Find(w,a.actor.life.target);
                 const auto target=resident ? resident->p : w.player.p;
                 const double targetDistance=Game::Distance(a.actor.p,target);
-                inAttackRange=targetDistance<=(a.disasterBoss ? 43 : 27) && NpcNavigation::Clear(a.actor.p,target);
+                inAttackRange=targetDistance<=(a.disasterBoss ? 43 : 27) &&
+                    Game::VillageHallAt(a.actor.p)==Game::VillageHallAt(target) && NpcNavigation::Clear(a.actor.p,target);
                 if(previousTarget!=a.actor.life.target)
                 {
                     a.pursuitGoal=target;

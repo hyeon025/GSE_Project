@@ -23,6 +23,9 @@ namespace Art
         bool normalizedTime = false;       // seconds is a [0,1) locomotion cycle when enabled.
         std::uint64_t animationStream = 0; // Per-actor fallback history; excluded from the shared mesh key.
         CharacterStyle style;
+        // Fixed humanoid pose anchored at ground level under the seat (~14 units high at 30 units/m).
+        // Overrides clip and time. Lying down takes precedence.
+        bool seated = false;
     };
 
     float FacingYaw(CharacterFacing facing);

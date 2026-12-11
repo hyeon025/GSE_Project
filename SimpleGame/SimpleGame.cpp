@@ -167,6 +167,11 @@ enum Action
     VillageShopMode,
     BuyPotion,
     TreasuryOpen,
+    HallGuide,
+    EnterVillageHall,
+    LeaveVillageHall,
+    SitHall,
+    StandHall,
     TreasuryRaid,
     AvatarHairColor = 200,
     AvatarSkin = 220,
@@ -425,7 +430,9 @@ void RefreshTargets()
     {
         return;
     }
-    g_Sites = Sites(g_World.player.p, 3);
+    const int hall = VillageHallAt(g_World.player.p);
+    if (hall < 0) g_Sites = Sites(g_World.player.p, 3);
+    else g_Sites.clear();
     double best = InteractionRange;
     g_TargetKind = -1;
     g_TargetIndex = -1;
@@ -448,7 +455,7 @@ void RefreshTargets()
             continue;
         }
         double d = Distance(g_World.player.p, g_World.npcs[i].p);
-        if (d < best)
+        if (d < best && Society::HallResidentVisible(hall, g_World.npcs[i].p))
         {
             best = d;
             g_TargetKind = 2;
@@ -850,6 +857,33 @@ int NearbyHomeAction()
     return 0;
 }
 
+int NearbyHallGuide()
+{
+    const auto& p = g_World.player;
+    const int hall = VillageHallAt(p.p);
+    return !p.indoors && hall >= 0 &&
+        Distance(p.p, VillageHallPoint(hall, VillageHallCounter.x, VillageHallCounter.y - 17)) <= 19 ? hall : -1;
+}
+
+int NearbyHallAction()
+{
+    if (ActiveHallSeat(g_World.player) >= 0) return StandHall;
+    const int door = NearbyHallDoor(g_World);
+    if (door >= 0) return VillageHallInterior(g_World.player.p, door) ? LeaveVillageHall : EnterVillageHall;
+    return NearbyHallChair(g_World) >= 0 ? SitHall : 0;
+}
+
+const wchar_t* HallActionLabel(int action)
+{
+    switch (action)
+    {
+        case EnterVillageHall: return L"\uc785\uc7a5\ud558\uae30  E";
+        case LeaveVillageHall: return L"\ub098\uac00\uae30  E";
+        case SitHall: return L"\uc549\uae30  E";
+        default: return L"\uc77c\uc5b4\ub098\uae30  E";
+    }
+}
+
 int HeldRecoveryItem()
 {
     if (g_InventorySlot < 0 || g_InventorySlot >= InventoryColumns) return 0;
@@ -859,6 +893,7 @@ int HeldRecoveryItem()
 
 void BeginHomeSleep(bool collapsed)
 {
+    g_World.player.hallSeat = -1;
     g_SleepTimer = 2.2f;
     g_CollapsePending = collapsed;
     if (!collapsed) g_World.player.roomPosition = PlayerHome(g_World).BedApproach();
@@ -906,6 +941,23 @@ void Act(int action)
         {
             Notify(L"\uc774\ud63c\ud588\uc2b5\ub2c8\ub2e4.", true);
             QueueWorldSave();
+        }
+        return;
+    }
+    if (action >= EnterVillageHall && action <= StandHall)
+    {
+        if (!g_Panel && !g_Dialog && !InCombat() && NearbyHallAction() == action)
+        {
+            const bool moved = action == EnterVillageHall || action == LeaveVillageHall
+                ? UseHallDoor(g_World) : UseHallChair(g_World);
+            if (moved)
+            {
+                if (action == EnterVillageHall) g_Scene->ResetHallZoom();
+                g_Scene->playerMotion.Stop();
+                g_Buttons.clear();
+                RefreshTargets();
+                QueueWorldSave();
+            }
         }
         return;
     }
@@ -1035,7 +1087,8 @@ void Act(int action)
         const bool encounter = InCombat();
         const int item = HeldRecoveryItem();
         if (!g_Focused || g_Dialog || g_Panel || !item ||
-            (!encounter && (NearbyHomeAction() || NearbyVillageShop(g_World) >= 0 || Society::NearbyTreasury(g_World) >= 0 ||
+            (!encounter && (NearbyHomeAction() || NearbyHallAction() || NearbyHallGuide() >= 0 ||
+                            NearbyVillageShop(g_World) >= 0 || Society::NearbyTreasury(g_World) >= 0 ||
                             (!g_World.player.indoors && g_TargetKind >= 0))) ||
             (encounter && (g_LevelView->paused || CurrentLevel().judgementPending ||
                            CurrentLevel().phase != LevelOne::Fighting)))
@@ -1277,9 +1330,9 @@ void Act(int action)
         }
         return;
     }
-    if (action == Open || action == PrologueInspect)
+    if (action == Open || action == PrologueInspect || action == HallGuide)
     {
-        if (g_Dialog || InCombat() || (action == PrologueInspect && g_Panel))
+        if (g_Dialog || InCombat() || (action != Open && g_Panel))
         {
             return;
         }
@@ -1287,6 +1340,19 @@ void Act(int action)
         g_EquipmentShop = false;
         g_NpcDialogue.clear();
         RefreshTargets();
+        if (action == HallGuide)
+        {
+            const int hall = NearbyHallGuide();
+            if (hall < 0) return;
+            const auto* headman = Society::Find(g_World, g_World.society.villages[hall].headmanId);
+            if (!headman || !headman->life.alive || Distance(headman->p, VillageHeadmanDesk(hall)) > 16)
+            {
+                Notify(L"\uc774\uc7a5\uc774 \uc790\ub9ac\ub97c \ube44\uc6e0\uc2b5\ub2c8\ub2e4. \ud734\uac8c\uacf5\uac04\uc758 \uc758\uc790\uc5d0 \uc549\uc73c\uba74 \uae30\ub825\uc774 \ub354 \ube68\ub9ac \ud68c\ubcf5\ub429\ub2c8\ub2e4.");
+                return;
+            }
+            g_TargetKind = 2;
+            g_TargetIndex = headman->id - 1;
+        }
         if (action == PrologueInspect)
         {
             Site site{};
@@ -1645,6 +1711,11 @@ void AbilityUse(bool secondary)
         return;
     }
     const auto ability = secondary ? g_Secondary : p.ability;
+    if (ability == Body && ActiveHallSeat(p) >= 0)
+    {
+        Notify(L"\uc758\uc790\uc5d0\uc11c \uc77c\uc5b4\ub09c \ub4a4 \uacf5\uaca9\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.");
+        return;
+    }
     constexpr int innateProficiency = 35;
     const int proficiency = secondary ? p.training[ability] : std::max(innateProficiency, p.training[ability]);
     const float cost = secondary ? LearnedAbilityCost(proficiency) : 25.f;
@@ -2030,7 +2101,8 @@ void DrawInventoryHotbar(float footerHeight)
     }
     const int item = HeldRecoveryItem();
     if (hovered < 0 && !g_Panel && !g_Dialog && g_SleepTimer <= 0 && item &&
-             (InCombat() || (!NearbyHomeAction() && NearbyVillageShop(g_World) < 0 && Society::NearbyTreasury(g_World) < 0 &&
+             (InCombat() || (!NearbyHomeAction() && !NearbyHallAction() && NearbyHallGuide() < 0 &&
+                             NearbyVillageShop(g_World) < 0 && Society::NearbyTreasury(g_World) < 0 &&
                              (g_World.player.indoors || g_TargetKind < 0))))
     {
         const float health = InCombat() ? CurrentLevel().health : g_World.player.health;
@@ -2243,8 +2315,10 @@ void DrawVillageTreasury()
     const auto* leader = Society::Find(g_World, village.headmanId);
     Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
     PaperPanel(x, y, width, height);
-    Text(x + 24, y + 18, std::wstring(Society::VillageName(g_TreasuryVillage)) + L" \uae08\uace0", g_Ink, 22);
+    Text(x + 24, y + 18, std::wstring(Society::VillageName(g_TreasuryVillage)) + L" \uc8fc\ubbfc\uc13c\ud130", g_Ink, 22);
     Text(x + 24, y + 62, L"\uc774\uc7a5  " + (leader ? leader->Name() : std::wstring(L"\uacf5\uc11d")), g_Accent, 17);
+    const bool guarded = Society::TreasuryGuarded(g_World, g_TreasuryVillage);
+    Text(x + width - 138, y + 65, guarded ? L"\uc774\uc7a5 \uadfc\ubb34 \uc911" : L"\uc774\uc7a5 \uc790\ub9ac \ube44\uc6c0", guarded ? g_Muted : PixelUi::Gold(), 14);
     Text(x + 24, y + 94, L"\ubcf4\uad00 \uc740\ud654  " + std::to_wstring(village.treasury), PixelUi::Gold(), 18);
     Text(x + 24, y + 125, L"\ud558\ub8e8 \uc138\uae08  \uc8fc\ubbfc " + std::to_wstring(Society::ResidentTax) +
          L" \ub7 \ubc29\ubb38 \uc911\uc778 \ud50c\ub808\uc774\uc5b4 " + std::to_wstring(Society::PlayerLevy), g_Muted, 14);
@@ -2321,7 +2395,7 @@ void DrawHouseGlyph(float x, float y)
 
 std::wstring HouseDistanceLabel()
 {
-    const double distance = g_World.player.indoors ? 0.0 : Distance(g_World.player.p, PlayerHouseEntrance());
+    const double distance = g_World.player.indoors ? 0.0 : Distance(HallWorldPosition(g_World.player.p), PlayerHouseEntrance());
     return L"\uc9d1\uae4c\uc9c0 " + std::to_wstring((long long)std::ceil(distance)) + L"m";
 }
 
@@ -2365,7 +2439,7 @@ void DrawMapActors(float x, float y, float width, float height, const Project& p
     };
     for (const auto& n : g_World.npcs)
     {
-        if (n.life.alive) mark(n.p, MapActor::Npc);
+        if (n.life.alive) mark(HallWorldPosition(n.p), MapActor::Npc);
     }
     for (const auto& a : g_World.wildlife)
     {
@@ -2595,7 +2669,7 @@ void DrawWorldMap(const Vec* questTarget)
     }
     DrawMapActors(mapX, mapY, mapWidth, mapHeight, project);
 
-    const Vec player = project(g_World.player.p);
+    const Vec player = project(HallWorldPosition(g_World.player.p));
     const double edge = std::max(std::abs(player.x - cx) / (mapWidth * .5f - 14),
                                  std::abs(player.y - cy) / (mapHeight * .5f - 14));
     // Keep the settlement layout readable even when the player travels past its bounds.
@@ -3258,11 +3332,12 @@ void RenderUI()
     auto& p = g_World.player;
     float w = UiWidth(), h = UiHeight();
     const bool showGameHud = !g_Dialog && (!g_Panel || g_Panel == InventoryPanel);
-    if (hasQuestTarget)
+    const int room = VillageHallAt(p.p);
+    if (hasQuestTarget && room < 0)
     {
         g_Scene->DrawQuestArrow(questTarget, g_UiScale);
     }
-    if (showGameHud)
+    if (showGameHud && room < 0)
     {
         float questBottom = PrologueCardBottom;
         if (g_World.story.stage == Story::Prologue)
@@ -3325,9 +3400,18 @@ void RenderUI()
     );
     PaperPanel(w - 224, 14, 208, 54);
     Text(w - 212, 19, WorldClockLabel(Game::WorldHour(g_World.time)), g_Ink, 16);
-    Text(w - 212, 43, L"\uc8fc\ubbfc " + std::to_wstring(alive) + L"  \u00b7  \uc0ac\ub9dd " +
-         std::to_wstring(g_World.deaths), g_Muted, 12);
-    if (showGameHud)
+    const auto location = room >= 0 ? std::wstring(Society::VillageName(room)) + L" \uc8fc\ubbfc\uc13c\ud130" :
+        L"\uc8fc\ubbfc " + std::to_wstring(alive) + L"  \u00b7  \uc0ac\ub9dd " + std::to_wstring(g_World.deaths);
+    Text(w - 212, 43, location, g_Muted, 12);
+    if (room >= 0 && showGameHud && !g_Panel)
+    {
+        PaperPanel(w - 224, 76, 208, 92);
+        Text(w - 212, 84, L"\uc8fc\ubbfc\uc13c\ud130 \uc870\uc791", g_Ink, 14);
+        Text(w - 212, 106, L"\ud720 \u2191 \ud655\ub300  \u2193 \ucd95\uc18c", g_Muted, 13);
+        Text(w - 212, 124, L"WASD  \uc774\ub3d9", g_Muted, 13);
+        Text(w - 212, 142, L"E  \ub300\ud654 \u00b7 \ucc29\uc11d \u00b7 \ucd9c\uc785", g_Muted, 13);
+    }
+    if (showGameHud && room < 0)
     {
         Map(hasQuestTarget ? &questTarget : nullptr);
         AddButton(w - 224, 316, 208, 38, L"\uc804\ud22c\uc7a5 \uc785\uc7a5", StoryBattle);
@@ -3360,35 +3444,41 @@ void RenderUI()
         PaperPanel(405, 50, 226, 26);
         Text(417, 54, p.profile.name, g_Muted, 13);
     }
-    AddButton(w - 292, h - 94, 124, 29, std::wstring(LearnedActionName(p.ability)) + L"  Q", CastInnate, p.stamina >= 25);
+    const bool seated = ActiveHallSeat(p) >= 0;
+    AddButton(w - 292, h - 94, 124, 29, std::wstring(LearnedActionName(p.ability)) + L"  Q", CastInnate,
+              p.stamina >= 25 && (!seated || p.ability != Body));
     const int proficiency = HasSecondaryAbility(g_Secondary) ? p.training[g_Secondary] : 0;
     AddButton(w - 158, h - 94, 134, 29, std::wstring(LearnedActionName(g_Secondary)) + L"  R",
-              CastAdjacent, proficiency > 0 && p.stamina >= LearnedAbilityCost(proficiency));
+              CastAdjacent, proficiency > 0 && p.stamina >= LearnedAbilityCost(proficiency) && (!seated || g_Secondary != Body));
     const bool byHome = NearbyHomeAction() == EnterHome;
+    const int hallAction = byHome ? 0 : NearbyHallAction();
     const int shopVillage = NearbyVillageShop(g_World);
-    const bool byShop = !byHome && shopVillage >= 0;
+    const bool byShop = !byHome && !hallAction && shopVillage >= 0;
     const int treasuryVillage = Society::NearbyTreasury(g_World);
-    const bool byTreasury = !byHome && !byShop && treasuryVillage >= 0;
-    if ((g_TargetKind >= 0 || byHome || byShop || byTreasury) && showGameHud)
+    const bool byTreasury = !byHome && !hallAction && !byShop && treasuryVillage >= 0;
+    const bool byGuide = !byHome && !hallAction && !byShop && !byTreasury && NearbyHallGuide() >= 0;
+    if ((g_TargetKind >= 0 || byHome || hallAction || byShop || byTreasury || byGuide) && showGameHud)
     {
         const bool resident = g_TargetKind == 2;
         const float cw = 500.f, cx = (w - cw) * .5f;
-        std::wstring name = byHome ? L"\uc9d1" : byShop
+        std::wstring name = byHome ? L"\uc9d1" : hallAction
+            ? (hallAction == SitHall || hallAction == StandHall ? L"\ud734\uac8c\uacf5\uac04 \uc758\uc790" : L"\uc8fc\ubbfc\uc13c\ud130 \uc815\ubb38") : byShop
             ? std::wstring(Society::VillageName(shopVillage)) + L" \uc7a5\ud130" : byTreasury
-            ? std::wstring(Society::VillageName(treasuryVillage)) + L" \uae08\uace0" : TargetName();
+            ? std::wstring(Society::VillageName(treasuryVillage)) + L" \uae08\uace0" : byGuide
+            ? L"\uc8fc\ubbfc\uc13c\ud130 \uc548\ub0b4\ub370\uc2a4\ud06c" : TargetName();
         if (name.size() > 22)
         {
             name = name.substr(0, 21) + L"...";
         }
         PaperPanel(cx, h - 156, cw, 58);
         Text(cx + 16, h - 137, name, g_Ink, 15);
-        const float actionWidth = byHome || byShop || byTreasury ? 136.f : 100.f;
+        const float actionWidth = byHome || hallAction || byShop || byTreasury || byGuide ? 136.f : 100.f;
         AddButton(cx + cw - actionWidth - 10, h - 147, actionWidth, 40,
-            byHome ? L"\uc9d1\uc5d0 \ub4e4\uc5b4\uac00\uae30" : byShop
+            byHome ? L"\uc9d1\uc5d0 \ub4e4\uc5b4\uac00\uae30" : hallAction ? HallActionLabel(hallAction) : byShop
                 ? L"\uc0c1\uc810 \uc5f4\uae30  E" : byTreasury ? L"\uae08\uace0 \ubcf4\uae30  E" :
-                  resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30",
-            byHome ? EnterHome : byShop ? VillageShopOpen : byTreasury ? TreasuryOpen : Open);
-        if ((byShop || byTreasury) && g_TargetKind >= 0)
+                  byGuide ? L"\ub370\uc2a4\ud06c \uc774\uc6a9  E" : resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30",
+            byHome ? EnterHome : hallAction ? hallAction : byShop ? VillageShopOpen : byTreasury ? TreasuryOpen : byGuide ? HallGuide : Open);
+        if ((byShop || byTreasury || byGuide) && g_TargetKind >= 0)
         {
             AddButton(cx + cw - actionWidth - 114, h - 147, 94, 40,
                       resident ? L"\ub300\ud654\ud558\uae30" : L"\uc0b4\ud3b4\ubcf4\uae30", Open);
@@ -3410,11 +3500,15 @@ void RenderUI()
     if (showGain && showGameHud)
     {
         const auto* resident = Society::Find(g_World, g_AffinityFeedback.npcId);
-        if (resident && resident->life.alive)
+        if (resident && resident->life.alive && Society::HallResidentVisible(room, resident->p))
         {
-            const auto screen = g_Scene->Project(resident->p);
+            const int hall = VillageHallAt(resident->p);
+            const int seat = ResidentHallSeat(*resident, hall);
+            const auto position = seat >= 0 ? VillageHallChairPosition(hall, seat) : resident->p;
+            const auto screen = room >= 0 ? g_Scene->ProjectHall(position, room) : g_Scene->Project(position);
+            const float zoom = room >= 0 ? g_Scene->HallZoom() : g_Scene->zoom;
             const float x = (float)(screen.x / g_UiScale) - AffinityFeedbackWidth * .5f;
-            const float y = (float)((screen.y - 108 * g_Scene->zoom) / g_UiScale) - AffinityFeedbackHeight - 6;
+            const float y = (float)((screen.y - 108 * zoom) / g_UiScale) - AffinityFeedbackHeight - 6;
             if (x >= 0 && x + AffinityFeedbackWidth <= w && y - AffinityFeedbackRise >= 105 &&
                 y + AffinityFeedbackHeight <= h - 76)
             {
@@ -3561,6 +3655,7 @@ void Display()
 
     g_World.player.inventory = InventoryLayout(g_World.player);
     g_Renderer->BeginWorld();
+    const int hall = VillageHallAt(g_World.player.p);
     if (g_World.player.indoors)
     {
         g_Scene->RenderHome(g_SleepTimer > .85f);
@@ -3569,6 +3664,11 @@ void Display()
     {
         g_LevelView->DrawWorld();
     }
+    else if (hall >= 0)
+    {
+        g_Scene->playerCollapsed = g_CollapsePending;
+        g_Scene->RenderHall(hall);
+    }
     else
     {
         g_Scene->cameraOverride = false;
@@ -3576,7 +3676,8 @@ void Display()
         g_Scene->Render(g_TargetKind, g_TargetIndex, g_Sites);
     }
     const Color light = g_World.player.indoors ? Color(.98f, .87f, .72f)
-        : InCombat() ? Color(1.f, 1.f, 1.f) : WorldDaylight(Game::WorldHour(g_World.time));
+        : InCombat() ? Color(1.f, 1.f, 1.f)
+        : hall >= 0 ? Color(1.f, .94f, .83f) : WorldDaylight(Game::WorldHour(g_World.time));
     g_Renderer->EndWorld(light);
     g_Scene->DrawOverlay(
         []
@@ -3803,7 +3904,7 @@ void Update(float dt)
     int previousDeaths = g_World.deaths;
     const int conversationNpc = g_Dialog && g_TargetKind == 2 && g_TargetIndex >= 0 &&
         g_TargetIndex < (int)g_World.npcs.size() ? g_World.npcs[g_TargetIndex].id : 0;
-    const bool playerAutoFire = !g_Dialog && (!g_Panel || inventoryOpen);
+    const bool playerAutoFire = !g_Dialog && (!g_Panel || inventoryOpen) && ActiveHallSeat(g_World.player) < 0;
     g_Scene->UpdateSociety(dt, true, conversationNpc, playerAutoFire);
     Story::UpdateWorld(g_World);
     if (g_World.deaths != previousDeaths)
@@ -3814,9 +3915,11 @@ void Update(float dt)
         g_Panel = 0;
         NotifyRebirth();
     }
+    const int hall = VillageHallAt(g_World.player.p);
     if (g_Dialog && g_TargetKind == 2 &&
         (g_TargetIndex < 0 || g_TargetIndex >= (int)g_World.npcs.size() ||
          !g_World.npcs[g_TargetIndex].life.alive ||
+         !Society::HallResidentVisible(hall, g_World.npcs[g_TargetIndex].p) ||
          (conversationNpc != g_World.player.spouseId && ResidentIndoors(g_World, g_World.npcs[g_TargetIndex])) ||
          (g_NpcDialogue.empty() && Distance(g_World.npcs[g_TargetIndex].p, g_World.player.p) > 90)))
     {
@@ -3828,7 +3931,7 @@ void Update(float dt)
     {
         if (auto* spouse = Society::Find(g_World, g_World.player.spouseId))
         {
-            if (!ResidentIndoors(g_World, *spouse) &&
+            if (!ResidentIndoors(g_World, *spouse) && Society::HallResidentVisible(hall, spouse->p) &&
                 Distance(spouse->p, g_World.player.p) <= SpouseSettleDistance + 12 &&
                 (!g_Dialog || conversationNpc == spouse->id))
             {
@@ -4120,6 +4223,12 @@ void KeyDown(unsigned char key, int, int)
             Act(homeAction);
             return;
         }
+        const int hallAction = NearbyHallAction();
+        if (hallAction)
+        {
+            Act(hallAction);
+            return;
+        }
         if (NearbyVillageShop(g_World) >= 0)
         {
             Act(VillageShopOpen);
@@ -4128,6 +4237,11 @@ void KeyDown(unsigned char key, int, int)
         if (Society::NearbyTreasury(g_World) >= 0)
         {
             Act(TreasuryOpen);
+            return;
+        }
+        if (NearbyHallGuide() >= 0)
+        {
+            Act(HallGuide);
             return;
         }
         if (!g_World.player.indoors) RefreshTargets();
@@ -4147,14 +4261,17 @@ void KeyDown(unsigned char key, int, int)
     }
     if (key == 'f' && !g_Panel)
     {
+        if (ActiveHallSeat(g_World.player) >= 0) return;
         if(g_World.worldShotTimer>0)return;
         if(WorldCombat::Fire(g_World,true))return;
         int target = 0;
         double nearest = 65;
+        const int hall = VillageHallAt(g_World.player.p);
         for (const auto& n : g_World.npcs)
         {
             double distance = Distance(n.p, g_World.player.p);
             if (n.life.alive && !ResidentIndoors(g_World, n) && distance < nearest &&
+                Society::HallResidentVisible(hall, n.p) &&
                 (n.id != g_World.story.childId || g_World.story.childComplete))
             {
                 nearest = distance;
@@ -4405,7 +4522,14 @@ void Wheel(int, int direction, int, int)
     }
     else if (!g_Dialog && !g_Panel)
     {
-        g_Scene->zoom = std::max(.8f, std::min(2.f, g_Scene->zoom + direction * .1f));
+        if (VillageHallAt(g_World.player.p) >= 0)
+        {
+            g_Scene->AdjustHallZoom(direction);
+        }
+        else
+        {
+            g_Scene->zoom = std::max(.8f, std::min(2.f, g_Scene->zoom + direction * .1f));
+        }
     }
 }
 

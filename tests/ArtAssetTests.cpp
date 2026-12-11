@@ -1,11 +1,14 @@
 #define NOMINMAX
 #include <Windows.h>
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <fstream>
 #include <iostream>
 #include <set>
 #include "../SimpleGame/ArtAsset.h"
+#include "../SimpleGame/IsometricView.h"
+#include "../SimpleGame/RenderMeshCache.h"
 #include "../SimpleGame/Dependencies/json.hpp"
 
 void Finite(const std::vector<Art::Triangle>& mesh)
@@ -24,6 +27,27 @@ int main()
 {
     Art::Library library;
     assert(library.Error().empty());
+    for (const char* id : {"SM_ENV_Hall_Interior", "SM_ENV_Hall_Counter", "SM_ENV_Hall_Chair", "SM_ENV_Hall_Vault"})
+    {
+        const auto* asset = library.Find(id);
+        assert(asset);
+        const auto triangles = library.Load(*asset)->Sample(asset->mesh, "", 0);
+        Finite(triangles);
+        // The static hall is drawn at yaw 0. Its one-sided faces are culled before cache upload.
+        size_t visible = 0;
+        for (const auto& f : triangles)
+        {
+            const auto& p = f.points[0];
+            const auto& q = f.points[1];
+            const auto& r = f.points[2];
+            const Art::Vec3 a{q.x - p.x, p.z - q.z, q.y - p.y}, b{r.x - p.x, p.z - r.z, r.y - p.y};
+            const double facing = -(a.y * b.z - a.z * b.y) * IsometricView::AxisY -
+                (a.z * b.x - a.x * b.z) * IsometricView::AxisX +
+                (a.x * b.y - a.y * b.x) * 2 * IsometricView::GroundDepth / IsometricView::HeightScale;
+            if (f.doubleSided || facing > 0) ++visible;
+        }
+        assert(visible > 0 && visible * 3 <= RenderMeshCache::MaxVertices);
+    }
     auto parts = library.Recipe(1);
     assert(parts.size() >= 6);
     assert(library.Part("Head", 1) && !library.Part("Head", 0));
@@ -32,6 +56,26 @@ int main()
     assert(source == library.Load(*part));
     auto bind = source->Sample(part->mesh, "", 0);
     Finite(bind);
+    const auto* legs = library.Part("Legs", 1);
+    assert(legs);
+    const auto seatedHead = source->SampleMeshes({part->mesh}, "", 0, false, 0, true);
+    const auto legModel = library.Load(*legs);
+    const auto standingLegs = legModel->Sample(legs->mesh, "", 0);
+    const auto seatedLegs = legModel->SampleMeshes({legs->mesh}, "", 0, false, 0, true);
+    Finite(seatedHead);
+    Finite(seatedLegs);
+    assert(seatedHead.size() == bind.size() && seatedLegs.size() == standingLegs.size());
+    assert(seatedHead.front().points[0].y + .10f < bind.front().points[0].y);
+    const auto foremost = [](const std::vector<Art::Triangle>& faces)
+    {
+        float result = -100;
+        for (const auto& face : faces)
+        {
+            for (const auto& point : face.points) result = std::max(result, point.z);
+        }
+        return result;
+    };
+    assert(foremost(seatedLegs) > foremost(standingLegs) + .13f);
     // Shared head morphs change only facial features and remain valid under skinning.
     std::set<std::uint64_t> expressions;
     for(unsigned expression=0;expression<Art::Styles::ExpressionCount;++expression)

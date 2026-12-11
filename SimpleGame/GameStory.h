@@ -73,7 +73,7 @@ namespace Story
             return false;
         }
 
-        const auto p = w.player.p;
+        const auto p = Game::HallWorldPosition(w.player.p);
         const int cx = Game::Chunk(p.x), cy = Game::Chunk(p.y);
         double closestDistance = std::numeric_limits<double>::infinity();
         const auto consider = [&](int x, int y)
@@ -326,6 +326,11 @@ namespace Story
         {
             return L"\ucc98\uc74c \ud488\uc5c8\ub358 \ub9c8\uc74c\uacfc \ub2e4\ub978 \uae38\uc744 \uace8\ub790\uc5b4\uc694. \ub0b4\uac00 \ubb3c\ub824\ubc1b\uc740 \uac83\ub9cc\uc73c\ub85c \uc0b4 \ud544\uc694\ub294 \uc5c6\uc73c\ub2c8\uae4c\uc694.";
         }
+        if (n.life.alive && n.life.village >= 0 && n.life.village < w.society.settledVillages &&
+            w.time < w.society.villages[n.life.village].treasuryRumorUntil)
+        {
+            return L"\ub204\uac00 \ub9c8\uc744 \uae08\uace0\uc5d0\uc11c \uc740\ud654\ub97c \ud6d4\uccd0 \uac14\ub2e4\uace0 \ud574\uc694.";
+        }
         if (n.relationship >= 75) return L"\ub2f9\uc2e0\uc774 \ub3cc\uc544\uc624\uba74 \ub9c8\uc74c\uc774 \ub193\uc5ec\uc694. \uc624\ub298\uc740 \uc5b4\ub5a4 \uae38\uc744 \uac78\uc5c8\ub098\uc694?";
         if (n.relationship >= 25) return L"\ub610 \ub9cc\ub098\uc11c \ubc18\uac00\uc6cc\uc694. \uc7a0\uae50 \uc26c\uba74\uc11c \uc774\uc57c\uae30 \ub098\ub20c\uae4c\uc694?";
         if (n.relationship <= -50) return L"\ub2e4\uac00\uc624\uc9c0 \ub9c8\uc2dc\uc624. \ub2f9\uc2e0\uc774 \ud55c \uc77c\uc744 \uc78a\uc9c0 \uc54a\uc558\uc18c.";
@@ -409,7 +414,7 @@ namespace Story
         double nearest = std::numeric_limits<double>::infinity();
         const auto consider = [&](Game::Vec position)
         {
-            const double distance = Game::Distance(w.player.p, position);
+            const double distance = Game::Distance(Game::HallWorldPosition(w.player.p), position);
             if (distance < nearest)
             {
                 nearest = distance;
@@ -747,7 +752,8 @@ namespace Story
         if (w.story.ending == Successor)
         {
             int trait = w.story.worldTrait;
-            auto site = Game::GetSite(Game::Chunk(w.player.p.x), Game::Chunk(w.player.p.y));
+            const auto position = Game::HallWorldPosition(w.player.p);
+            auto site = Game::GetSite(Game::Chunk(position.x), Game::Chunk(position.y));
             if (!w.states.count(site.key))
             {
                 Game::SiteState state;
@@ -777,7 +783,8 @@ namespace Story
         child.freeWill = true;
         child.archetype = Game::Hash(child.id, 12, 7) % 7;
         child.ability = (Game::Ability)(Game::Hash(child.id, 73, 101) % Game::AbilityCount);
-        child.home = child.p = Game::GetSite(Game::Chunk(w.player.p.x), Game::Chunk(w.player.p.y)).p;
+        const auto position = Game::HallWorldPosition(w.player.p);
+        child.home = child.p = Game::GetSite(Game::Chunk(position.x), Game::Chunk(position.y)).p;
         w.npcs.push_back(child);
         w.story.nextBirth = w.time + 180;
         w.dirty = true;

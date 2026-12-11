@@ -14,7 +14,7 @@ namespace Society
     constexpr int ResidentsPerVillage = 24;
     constexpr int HousingCapacity = 60;
     constexpr double VillageRadius = 990;
-    constexpr int VillageLayoutVersion = 3;
+    constexpr int VillageLayoutVersion = 6;
     constexpr double WalkingSpeed = 85;
     constexpr double VillageSpacing = WalkingSpeed * 20;
     constexpr double WorkInterval = 5;
@@ -190,6 +190,7 @@ namespace Society
         int headmanId = 0;
         int armsTech = 0, defenseTech = 0, tradeTech = 0;
         double nextTaxAt = 0, nextTechAt = 0, nextRaidAt = 0;
+        double treasuryRumorUntil = 0;
     };
 
     struct Event
@@ -295,14 +296,14 @@ namespace Society
 
     inline void Write(std::ostream& out, const State& s)
     {
-        out << "SOCIETY 5 " << s.initialized << ' ' << s.gold << ' ' << s.elapsed << ' ' << s.accumulator << ' '
+        out << "SOCIETY 6 " << s.initialized << ' ' << s.gold << ' ' << s.elapsed << ' ' << s.accumulator << ' '
             << s.playerCooldown << ' ' << s.ticks << ' ' << s.trades << ' ' << s.raids << ' ' << s.deaths << '\n';
         out << VillageCount << ' ' << s.settledVillages << '\n';
         for (const auto& v : s.villages)
         {
             out << v.treasury << ' ' << v.stock << ' ' << v.production << ' ' << v.headmanId << ' '
                 << v.armsTech << ' ' << v.defenseTech << ' ' << v.tradeTech << ' '
-                << v.nextTaxAt << ' ' << v.nextTechAt << ' ' << v.nextRaidAt << '\n';
+                << v.nextTaxAt << ' ' << v.nextTechAt << ' ' << v.nextRaidAt << ' ' << v.treasuryRumorUntil << '\n';
         }
         out << s.events.size() << '\n';
         for (const auto& e : s.events)
@@ -347,7 +348,7 @@ namespace Society
         int version;
         in >> magic >> version >> s.initialized >> s.gold >> s.elapsed >> s.accumulator >> s.playerCooldown >>
             s.ticks >> s.trades >> s.raids >> s.deaths;
-        if (!in || magic != "SOCIETY" || version < 1 || version > 5 || s.gold < 0 || s.gold > SilverCap ||
+        if (!in || magic != "SOCIETY" || version < 1 || version > 6 || s.gold < 0 || s.gold > SilverCap ||
             !std::isfinite(s.elapsed) || s.elapsed < 0 || !(s.accumulator >= 0 && s.accumulator < .101) ||
             !(s.playerCooldown >= 0 && s.playerCooldown <= 60))
         {
@@ -380,9 +381,14 @@ namespace Society
                 const auto validTime = [](double time) { return std::isfinite(time) && time >= 0; };
                 in >> v.headmanId >> v.armsTech >> v.defenseTech >> v.tradeTech >>
                     v.nextTaxAt >> v.nextTechAt >> v.nextRaidAt;
+                if (version >= 6)
+                {
+                    in >> v.treasuryRumorUntil;
+                }
                 if (!in || v.headmanId < 0 || v.headmanId > count ||
                     !validTech(v.armsTech) || !validTech(v.defenseTech) || !validTech(v.tradeTech) ||
-                    !validTime(v.nextTaxAt) || !validTime(v.nextTechAt) || !validTime(v.nextRaidAt))
+                    !validTime(v.nextTaxAt) || !validTime(v.nextTechAt) || !validTime(v.nextRaidAt) ||
+                    !validTime(v.treasuryRumorUntil))
                 {
                     return false;
                 }

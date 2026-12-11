@@ -11,6 +11,7 @@ namespace WorldCombat
     {
         const Game::Animal* target = nullptr;
         const double range = Range(w);
+        const int hall = Game::VillageHallAt(from);
         double nearestSquared = range * range;
         for (auto& animal : w.wildlife)
         {
@@ -25,7 +26,8 @@ namespace WorldCombat
 
             const double dx = animal.actor.p.x - from.x, dy = animal.actor.p.y - from.y;
             const double distanceSquared = dx * dx + dy * dy;
-            if (distanceSquared <= nearestSquared && NpcNavigation::Clear(from, animal.actor.p))
+            if (distanceSquared <= nearestSquared && Game::VillageHallAt(animal.actor.p) == hall &&
+                NpcNavigation::Clear(from, animal.actor.p))
             {
                 target = &animal;
                 nearestSquared = distanceSquared;
@@ -52,7 +54,7 @@ namespace WorldCombat
 
     inline bool Fire(Game::World& w, bool manual = false, float bonusDamage = 0)
     {
-        if (w.worldShotTimer > 0) return false;
+        if (w.worldShotTimer > 0 || Game::ActiveHallSeat(w.player) >= 0) return false;
         const auto* target = FindTarget(w, w.player.p, manual ? TargetPolicy::PlayerManual : TargetPolicy::PlayerAuto);
         if (!target) return false;
 
@@ -156,7 +158,9 @@ namespace WorldCombat
                 shot.p.x += shot.direction.x * travel / steps;
                 shot.p.y += shot.direction.y * travel / steps;
                 shot.remaining -= (float)(travel / steps);
-                if (!NpcNavigation::Clear(before, {shot.p.x, shot.p.y}))
+                const int hall = Game::VillageHallAt({shot.p.x, shot.p.y});
+                if (Game::VillageHallAt(before) != hall ||
+                    !NpcNavigation::Clear(before, {shot.p.x, shot.p.y}))
                 {
                     shot.remaining = 0;
                     break;
@@ -168,7 +172,7 @@ namespace WorldCombat
                     if (!Wildlife::CanFight(w, animal)) continue;
                     const double radius = animal.disasterBoss ? 36 : animal.species == 2 ? 23 : 16;
                     const double dx = animal.actor.p.x - shot.p.x, dy = animal.actor.p.y - shot.p.y;
-                    if (dx * dx + dy * dy > radius * radius) continue;
+                    if (dx * dx + dy * dy > radius * radius || Game::VillageHallAt(animal.actor.p) != hall) continue;
                     HitAnimal(w, shot, animal);
                     break;
                 }

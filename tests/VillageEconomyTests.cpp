@@ -2,10 +2,26 @@
 #include <Windows.h>
 #include <cassert>
 #include <sstream>
+#include "../SimpleGame/GameStory.h"
 #include "../SimpleGame/WorldSimulation.h"
 
 namespace
 {
+    bool CheckHallStep(Game::Vec before, Game::Vec after, int village)
+    {
+        assert(Game::Walkable(after));
+        const int fromHall = Game::VillageHallAt(before), toHall = Game::VillageHallAt(after);
+        if (fromHall == toHall) return false;
+        const bool entering = fromHall < 0;
+        assert(entering ? toHall == village : fromHall == village && toHall < 0);
+        const auto outside = Game::VillageHallEntrance(village);
+        const auto inside = Game::VillageHallInsideDoor(village);
+        assert(Game::Distance(before, entering ? outside : inside) <= 35);
+        assert(Game::Distance(after, entering ? inside : outside) == 0);
+        assert(!NpcNavigation::Clear(before, after));
+        return true;
+    }
+
     void CheckHeadmenAndPlacement()
     {
         Game::World world;
@@ -18,29 +34,265 @@ namespace
             assert(headman->id == 1 + index * Society::ResidentsPerVillage && !headman->Name().empty());
 
             const auto chest = Society::VillageTreasuryPosition(index);
-            assert(Game::VillageAt(chest) == index && Game::Walkable(chest));
-            assert(NpcNavigation::Clear(Game::VillageCenter(index), chest));
-            for (const double x : {-14., 0., 14.})
+            const auto approach = Game::VillageVaultApproach(index);
+            const auto entrance = Game::VillageHallEntrance(index);
+            const auto door = Game::VillageHallInsideDoor(index);
+            const auto exterior = Game::VillageHallExterior(index);
+            assert(Game::Distance(chest, Game::VillageVaultCenter(index)) == 0);
+            assert(Game::VillageAt(chest) == index && !Game::Walkable(chest));
+            assert(Game::Walkable(Game::VillageHeadmanDesk(index)) && Game::Walkable(approach));
+            assert(Game::VillageHallInterior(approach, index));
+            assert(Game::VillageHallInterior(Game::VillageHeadmanDesk(index), index));
+            assert(Game::VillageHallAt(door) == index && Society::NearestVillage(door) == index);
+            assert(Game::VillageAt(door) == index && Game::VillageAt(entrance) == index);
+            assert(Game::VillageHallAt(entrance) == -1 && Game::Walkable(entrance) && Game::Walkable(door));
+            assert(Game::VillageHallAt(exterior) == -1 && !Game::Walkable(exterior));
+            assert(Game::Distance(entrance, door) > 1e6 && !NpcNavigation::Clear(entrance, door));
+            for (int seat = 0; seat < Game::VillageHallSeatCount; ++seat)
             {
-                for (const double y : {-14., 0., 14.})
-                {
-                    assert(Game::Walkable({chest.x + x, chest.y + y}));
-                }
+                const auto spot = Game::VillageHallRestSpot(index, seat);
+                assert(Game::VillageHallInterior(spot, index) && Game::Walkable(spot));
             }
-            const int cx = Game::Chunk(chest.x), cy = Game::Chunk(chest.y);
-            for (int y = cy - 1; y <= cy + 1; ++y)
-            {
-                for (int x = cx - 1; x <= cx + 1; ++x)
-                {
-                    assert(Game::Distance(chest, Game::GetSite(x, y).p) > 40);
-                }
-            }
+            assert(Society::WithinTreasuryReach(approach, index) && !Society::WithinTreasuryReach(chest, index));
         }
         const int first = world.society.villages[0].headmanId;
         Society::Die(world, *Society::Find(world, first), Society::WildlifeKiller);
         assert(world.society.villages[0].headmanId == first + 1);
         Society::Initialize(world);
         assert(world.society.villages[0].headmanId == first + 1);
+        auto* departing = Society::Find(world, first + 1);
+        departing->life.movingTo = 1;
+        Society::EnsureHeadman(world, 0);
+        assert(world.society.villages[0].headmanId == first + 2 && departing->life.movingTo == 1);
+    }
+
+    void CheckHallToHallRoute()
+    {
+        constexpr int origin = 0, destination = Society::VillageCount - 1;
+        Game::Npc traveler;
+        traveler.p = Game::VillageHeadmanDesk(origin);
+        const auto goal = Game::VillageVaultApproach(destination);
+        int crossings = 0;
+        bool arrived = false;
+        for (int tick = 0; tick < 1500 && !arrived; ++tick)
+        {
+            const auto before = traveler.p;
+            int budget = 4;
+            arrived = Society::Move(traveler, goal, .25, &budget, 120, true, .5);
+            if (CheckHallStep(before, traveler.p, crossings == 0 ? origin : destination))
+            {
+                ++crossings;
+                assert(!traveler.life.navigation.valid && traveler.life.navigation.points.empty());
+            }
+            else
+            {
+                assert(Game::Distance(before, traveler.p) <= 30.001);
+            }
+        }
+        assert(arrived && crossings == 2);
+    }
+
+    void CheckHeadmanDuty()
+    {
+        Game::World world;
+        Society::Initialize(world);
+        const auto atHour = [](double hour) { return (hour - 6) * Game::DayDurationSeconds / 24; };
+        for (int village = 0; village < Society::VillageCount; ++village)
+        {
+            auto& headman = *Society::Find(world, world.society.villages[village].headmanId);
+            const auto desk = Game::VillageHeadmanDesk(village);
+            const auto market = Game::VillageShopEntrance(village);
+            headman.life.job = Society::Raider;
+            headman.life.raidWeight = 1;
+            int crossings = 0;
+            const auto walkFor = [&](int ticks)
+            {
+                for (int step = 0; step < ticks; ++step)
+                {
+                    world.society.navigationBudget = 4;
+                    const auto before = headman.p;
+                    Society::TickNpc(world, headman, .1, false);
+                    crossings += CheckHallStep(before, headman.p, village);
+                    assert(headman.life.activity != Society::Raiding);
+                    world.time += .1;
+                }
+            };
+            world.time = atHour(8);
+            walkFor(320);
+            assert(Game::Distance(headman.p, desk) < 5 && Society::TreasuryGuarded(world, village));
+            const auto stationed = headman.p;
+            walkFor(20);
+            assert(Game::Distance(headman.p, stationed) == 0);
+
+            const double start = Society::HeadmanErrandHour(village);
+            if (village > 0) assert(start > Society::HeadmanErrandHour(village - 1));
+            world.time = atHour(start) + .1;
+            Society::TickNpc(world, headman, .1, true, true);
+            assert(Game::Distance(headman.p, stationed) == 0 && Society::TreasuryGuarded(world, village));
+            walkFor(200);
+            assert(Game::Distance(headman.p, market) < 5 && !Society::TreasuryGuarded(world, village));
+            world.time = atHour(start + 2) + .1;
+            walkFor(1);
+            assert(!Society::TreasuryGuarded(world, village));
+            walkFor(200);
+            assert(Game::Distance(headman.p, desk) < 5 && Society::TreasuryGuarded(world, village));
+            assert(crossings == 3);
+
+            world.time = atHour(Game::HomeDeadlineHour) + .1;
+            Society::TickNpc(world, headman, .1, true, true);
+            assert(Game::ResidentIndoors(world, headman) && !Society::TreasuryGuarded(world, village));
+        }
+        assert(world.society.raids == 0);
+
+        world.time = atHour(9);
+        auto& headman = *Society::Find(world, world.society.villages[0].headmanId);
+        auto& attacker = world.npcs[1];
+        const auto desk = Game::VillageHeadmanDesk(0);
+        headman.p = attacker.p = desk;
+        headman.life.target = attacker.id;
+        const float health = attacker.life.health;
+        Society::TickNpc(world, headman, .1, false);
+        assert(attacker.life.health < health && world.society.raids == 0);
+
+        Society::BeginWildlifeReaction(headman, desk);
+        Society::TickNpc(world, headman, .1, false);
+        assert(headman.wildlifeReaction.Active() && Game::Walkable(headman.p));
+        assert(Game::Distance(headman.p, desk) > 5);
+    }
+
+    void CheckResidentHallVisit()
+    {
+        Game::World world;
+        Society::Initialize(world);
+        const int village = 0;
+        auto& resident = world.npcs[1];
+        world.time = (Society::HallVisitHour(resident.id) - 6) * Game::DayDurationSeconds / 24 + .1;
+        resident.life.job = Society::Healer;
+        resident.life.raidWeight = 0;
+        const auto entrance = Game::VillageHallEntrance(village);
+        resident.p = entrance;
+        auto& routine = resident.life.routine;
+        routine.workRemaining = 0;
+        routine.taskActivity = Society::Healing;
+        routine.taskX = entrance.x;
+        routine.taskY = entrance.y;
+
+        int crossings = 0;
+        const auto tick = [&]
+        {
+            world.society.navigationBudget = 4;
+            const auto before = resident.p;
+            Society::TickNpc(world, resident, .1, false);
+            crossings += CheckHallStep(before, resident.p, village);
+            world.time += .1;
+        };
+        tick();
+        assert(routine.strolling);
+        const Game::Vec seat(routine.leisureX, routine.leisureY);
+        assert(Game::VillageHallInterior(seat, village));
+        for (int i = 0; i < 150 && routine.strolling; ++i) tick();
+        assert(crossings == 1 && Game::Distance(resident.p, seat) < 3 && resident.life.activity == Society::Resting);
+        world.player.p = seat;
+        assert(!Game::UseHallChair(world));
+        const auto seated = resident.p;
+        assert(!Society::UpdateHomeReturn(world, resident, .1) && !resident.returningHome);
+        for (int i = 0; i < 20; ++i) tick();
+        assert(Game::Distance(resident.p, seated) == 0 && resident.life.activity == Society::Resting);
+
+        for (int i = 0; i < 200 && crossings < 2; ++i) tick();
+        assert(crossings == 2 && !Game::VillageHallInterior(resident.p, village));
+        assert(Game::UseHallChair(world) && Game::ActiveHallSeat(world.player) >= 0);
+        assert(Game::UseHallChair(world));
+
+        // At curfew, a resident already on a break must leave through the same door.
+        resident.p = seat;
+        routine.leisureRemaining = 8;
+        resident.life.navigation = {};
+        world.time = (Game::HomeReturnHour - 6) * Game::DayDurationSeconds / 24;
+        for (int i = 0; i < 100 && crossings < 3; ++i) tick();
+        assert(crossings == 3 && resident.returningHome && !Game::VillageHallInterior(resident.p, village));
+    }
+
+    void CheckMovedHomes()
+    {
+        Game::World world;
+        Society::Initialize(world);
+        auto& resident = world.npcs[1];
+        constexpr int movedLot = 32;
+        const auto previousHome = Game::HouseCellPosition(Game::VillageCenter(0), 2, 4);
+        resident.life.houseLot = movedLot;
+        resident.p = resident.home = {previousHome.x, previousHome.y - 38};
+        world.society.layoutVersion = 3;
+        Society::Initialize(world);
+        const auto relocated = Game::HouseEntrance(0, movedLot);
+        assert(Game::Distance(relocated, previousHome) > 500);
+        assert(world.society.layoutVersion == Society::VillageLayoutVersion && resident.life.houseLot == movedLot);
+        assert(Game::Distance(resident.home, relocated) == 0 && Game::Distance(resident.p, relocated) == 0);
+    }
+
+    void CheckHallInteractionsAtDoor()
+    {
+        Game::World world;
+        Society::Initialize(world);
+        world.time = 25;
+        auto& resident = world.npcs[1];
+        const auto inside = Game::VillageHallInsideDoor(0);
+        const auto outside = Game::VillageHallEntrance(0);
+        resident.p = inside;
+        world.player.p = outside;
+        assert(!Society::HallResidentVisible(-1, inside));
+        assert(!Society::PlayerAttack(world, resident.id));
+        assert(Society::HallResidentVisible(0, inside));
+        assert(!Society::HallResidentVisible(0, outside));
+
+        world.player.spouseId = resident.id;
+        Society::KeepSpouseNearby(world);
+        assert(Game::Distance(resident.p, inside) == 0);
+        world.society.navigationBudget = 4;
+        Society::TickNpc(world, resident, .1, true);
+        assert(CheckHallStep(inside, resident.p, 0));
+    }
+
+    void CheckLegacyHallPosition()
+    {
+        Game::World world;
+        Society::Initialize(world);
+        auto& resident = world.npcs[1];
+        const Game::Vec oldOutdoor(-100, 160);
+        const auto exterior = Game::VillageHallExterior(0);
+        world.society.layoutVersion = 3;
+        world.player.p = resident.p = oldOutdoor;
+        world.player.checkpoint = exterior;
+        Society::Initialize(world);
+        assert(Game::VillageHallAt(world.player.p) < 0 && Game::Walkable(world.player.p));
+        assert(Game::Distance(world.player.p, oldOutdoor) == 0);
+        assert(Game::VillageHallAt(world.player.checkpoint) < 0 && Game::Walkable(world.player.checkpoint));
+        assert(Game::Distance(resident.p, oldOutdoor) == 0);
+
+        world.society.layoutVersion = 4;
+        world.player.p = oldOutdoor;
+        world.player.checkpoint = {-318, 160};
+        Society::Initialize(world);
+        assert(Game::Distance(world.player.p, Game::VillageHallPoint(0, 20, -20)) == 0);
+        assert(Game::Distance(world.player.checkpoint, {-318, 160}) == 0);
+
+        const auto savedHome = resident.home;
+        world.society.layoutVersion = 5;
+        world.player.p = resident.p = {exterior.x + 20, exterior.y - 20};
+        world.player.checkpoint = {exterior.x - 104, exterior.y + 58};
+        Society::Initialize(world);
+        assert(world.society.layoutVersion == 6);
+        assert(Game::Distance(world.player.p, Game::VillageHallPoint(0, 20, -20)) == 0);
+        assert(Game::Distance(world.player.checkpoint, Game::VillageHallInsideDoor(0)) == 0);
+        assert(Game::Distance(resident.p, world.player.p) == 0);
+        assert(Game::Distance(resident.home, savedHome) == 0);
+
+        world.society.layoutVersion = 5;
+        resident.life.houseLot = 26;
+        resident.p = resident.home = {-285, -133};
+        Society::Initialize(world);
+        assert(Game::Distance(resident.home, Game::HouseEntrance(0, 26)) == 0);
+        assert(Game::Distance(resident.p, resident.home) == 0);
     }
 
     void CheckTaxBalances()
@@ -84,31 +336,60 @@ namespace
     {
         Game::World world;
         Society::Initialize(world);
-        auto& raider = world.npcs.front();
+        auto& raider = world.npcs[1];
         raider.life.job = Society::Raider;
         raider.p = Game::VillageCenter(0);
         const auto chest = Society::VillageTreasuryPosition(1);
+        const auto approach = Game::VillageVaultApproach(1);
+        for (auto& village : world.society.villages) village.treasury = Society::TreasuryReserve;
         auto& v = world.society.villages[1];
         v.treasury = Society::TreasuryReserve + 10;
+        auto& headman = *Society::Find(world, v.headmanId);
         const int raiderBefore = raider.life.gold, playerBefore = world.society.gold;
-        world.player.p = Game::VillageCenter(1);
+        world.time = 25;
+        world.player.p = chest;
         assert(Society::NearbyTreasury(world) == -1 && !Society::PlayerRaidTreasury(world, 1));
-        world.time = 25; // Morning, when NPCs can leave home normally.
+        const auto entrance = Game::VillageHallEntrance(1);
+        world.player.p = headman.p = entrance;
+        assert(!Society::TreasuryGuarded(world, 1) && Society::NearbyTreasury(world) == -1);
+        assert(!Society::PlayerRaidTreasury(world, 1));
+        const Game::Vec obscured(chest.x + Game::VillageVaultHalfWidth + 2, chest.y + 4);
+        assert(Game::Walkable(obscured) && Game::Distance(obscured, approach) < Society::TreasuryReach);
+        assert(!Society::WithinTreasuryReach(obscured, 1));
+
+        world.player.p = approach;
+        raider.p = approach;
+        headman.p = Game::VillageHeadmanDesk(1);
+        assert(Society::TreasuryGuarded(world, 1) && Society::NearbyTreasury(world) == 1);
+        assert(!Society::PlayerRaidTreasury(world, 1));
+        assert(!Society::TickTreasuryRaid(world, raider, .1));
+        assert(v.treasury == Society::TreasuryReserve + 10 && v.treasuryRumorUntil == 0);
+        headman.p = Game::VillageHallRestSpot(1, 2);
+        assert(Society::TreasuryGuarded(world, 1));
+        headman.life.alive = false;
+        assert(!Society::TreasuryGuarded(world, 1));
+        headman.life.alive = true;
+
+        headman.p = Game::VillageShopEntrance(1);
+        assert(!Society::TreasuryGuarded(world, 1));
+        raider.p = Game::VillageCenter(0);
         Society::TickNpc(world, raider, .1, false);
-        assert(raider.life.gold == raiderBefore && Game::Distance(raider.p, chest) > Society::TreasuryReach);
+        assert(raider.life.gold == raiderBefore && Game::Distance(raider.p, approach) > Society::TreasuryReach);
+        int crossings = 0;
         for (int step = 0; step < 1500 && raider.life.gold == raiderBefore; ++step)
         {
             world.society.navigationBudget = 4;
+            const auto before = raider.p;
             Society::TickNpc(world, raider, .1, false);
-            assert(Game::Walkable(raider.p));
+            crossings += CheckHallStep(before, raider.p, 1);
         }
-        assert(Society::WithinTreasuryReach(raider.p, 1));
+        assert(crossings == 1 && Society::WithinTreasuryReach(raider.p, 1));
         assert(raider.life.gold == raiderBefore + 10 && v.treasury == Society::TreasuryReserve);
         assert(world.society.gold == playerBefore);
         auto event = world.society.events.back();
         assert(event.kind == Society::TreasuryRaided && event.actor == raider.id && event.other == 1 &&
                event.amount == 10);
-        world.player.p = chest;
+        assert(v.treasuryRumorUntil == world.time + Game::DayDurationSeconds);
         assert(Society::NearbyTreasury(world) == 1);
         assert(!Society::PlayerRaidTreasury(world, 1));
         world.society.elapsed = v.nextRaidAt;
@@ -129,6 +410,24 @@ namespace
         world.society.gold -= 1;
         assert(Society::PlayerRaidTreasury(world, 1) && world.society.gold == Society::SilverCap);
         assert(world.society.events.back().amount == 1);
+
+        auto& local = world.npcs[Society::ResidentsPerVillage + 1];
+        auto& outsider = world.npcs[2];
+        const auto knowsAboutTheft = [&](const Game::Npc& resident)
+        {
+            return Story::NpcLine(world, resident).find(L"\uae08\uace0") != std::wstring::npos;
+        };
+        assert(knowsAboutTheft(local) && !knowsAboutTheft(outsider));
+        local.life.alive = false;
+        assert(!knowsAboutTheft(local));
+        local.life.alive = true;
+        world.time = v.treasuryRumorUntil - .1;
+        assert(knowsAboutTheft(local));
+        world.time = v.treasuryRumorUntil;
+        assert(!knowsAboutTheft(local));
+        world.time -= .1;
+        Game::WakeAtSeven(world);
+        assert(!knowsAboutTheft(local));
     }
 
     void CheckResearch()
@@ -200,19 +499,48 @@ namespace
         v.tradeTech = 3;
         v.nextTaxAt = 900;
         v.nextTechAt = 750;
-        world.player.p = Society::VillageTreasuryPosition(6);
+        world.time = 125;
+        Society::Find(world, v.headmanId)->p = Game::VillageShopEntrance(6);
+        world.player.p = Game::VillageVaultApproach(6);
         assert(Society::PlayerRaidTreasury(world, 6));
         std::stringstream save;
         Society::Write(save, world.society);
-        assert(save.str().find("SOCIETY 5 ") == 0);
+        assert(save.str().find("SOCIETY 6 ") == 0);
         Society::State loaded;
         assert(Society::Read(save, loaded, (int)world.npcs.size()));
         const auto& restored = loaded.villages[6];
         assert(restored.treasury == v.treasury && restored.headmanId == v.headmanId &&
                restored.armsTech == v.armsTech && restored.defenseTech == v.defenseTech &&
                restored.tradeTech == v.tradeTech && restored.nextTaxAt == v.nextTaxAt &&
-               restored.nextTechAt == v.nextTechAt && restored.nextRaidAt == v.nextRaidAt);
+               restored.nextTechAt == v.nextTechAt && restored.nextRaidAt == v.nextRaidAt &&
+               restored.treasuryRumorUntil == v.treasuryRumorUntil);
         assert(loaded.events.back().kind == Society::TreasuryRaided && loaded.events.back().other == 6);
+
+        std::stringstream version5;
+        std::string line;
+        save.clear();
+        save.seekg(0);
+        std::getline(save, line);
+        line[8] = '5';
+        version5 << line << '\n';
+        std::getline(save, line);
+        version5 << line << '\n';
+        for (int i = 0; i < Society::VillageCount; ++i)
+        {
+            std::getline(save, line);
+            version5 << line.substr(0, line.rfind(' ')) << '\n';
+        }
+        version5 << save.rdbuf();
+        assert(Society::Read(version5, loaded, (int)world.npcs.size()));
+        assert(loaded.villages[6].treasuryRumorUntil == 0 && loaded.villages[6].nextRaidAt == v.nextRaidAt);
+        assert(loaded.events.back().kind == Society::TreasuryRaided);
+
+        v.treasuryRumorUntil = -1;
+        std::stringstream invalidRumor;
+        Society::Write(invalidRumor, world.society);
+        assert(!Society::Read(invalidRumor, loaded, (int)world.npcs.size()));
+        v.treasuryRumorUntil = world.time + Game::DayDurationSeconds;
+
         v.tradeTech = Society::VillageTechCap + 1;
         std::stringstream invalid;
         Society::Write(invalid, world.society);
@@ -247,7 +575,8 @@ namespace
             assert(loaded.villages[0].treasury == 601 && loaded.villages[0].headmanId == 0 &&
                    loaded.villages[0].armsTech == 0 && loaded.villages[0].defenseTech == 0 &&
                    loaded.villages[0].tradeTech == 0 && loaded.villages[0].nextTaxAt == 0 &&
-                   loaded.villages[0].nextTechAt == 0 && loaded.villages[0].nextRaidAt == 0);
+                   loaded.villages[0].nextTechAt == 0 && loaded.villages[0].nextRaidAt == 0 &&
+                   loaded.villages[0].treasuryRumorUntil == 0);
         }
     }
 }
@@ -255,6 +584,12 @@ namespace
 int main()
 {
     CheckHeadmenAndPlacement();
+    CheckHallToHallRoute();
+    CheckHeadmanDuty();
+    CheckResidentHallVisit();
+    CheckMovedHomes();
+    CheckHallInteractionsAtDoor();
+    CheckLegacyHallPosition();
     CheckTaxBalances();
     CheckTreasuryRaids();
     CheckResearch();

@@ -25,20 +25,53 @@ namespace NpcNavigation
             return clip(a.x,b.x-a.x,center.x-halfX,center.x+halfX) &&
                    clip(a.y,b.y-a.y,center.y-halfY,center.y+halfY) && low<high;
         };
+        const int hallFrom = Game::VillageHallAt(a), hallTo = Game::VillageHallAt(b);
+        if (hallFrom != hallTo)
+        {
+            return false;
+        }
+        if (hallTo >= 0)
+        {
+            return !Game::VillageHallBlocked(hallTo, [&](Game::Vec center, double w, double d)
+                {
+                    return hitsBox(center, w + .01, d + .01);
+                });
+        }
         // Exact swept-point collision: sparse samples can miss the tip of a
         // building corner, producing a route that fails again at the same place.
         for(int v=0;v<Society::VillageCount;++v)
         {
             auto c=Game::VillageCenter(v);
             if(maxX<c.x-Game::HouseExtent || minX>c.x+Game::HouseExtent || maxY<c.y-Game::HouseExtent || minY>c.y+Game::HouseExtent) continue;
+            if (hitsBox(Game::VillageHallExterior(v), Game::VillageHallExteriorHalfWidth + .01,
+                        Game::VillageHallExteriorHalfDepth + .01))
+            {
+                return false;
+            }
+            if (maxX >= c.x - 275 && minX <= c.x + 275 && maxY >= c.y - 275 && minY <= c.y + 275)
+            {
+                for (const auto& prop : Game::VillageProps(v))
+                {
+                    if (hitsBox(prop.position, prop.halfWidth + .01, prop.halfDepth + .01))
+                    {
+                        return false;
+                    }
+                }
+            }
             int x1=std::max(0,(int)std::ceil((minX-c.x-Game::BuildingHalfWidth)/Game::HouseSpacing+3.5));
             int x2=std::min(7,(int)std::floor((maxX-c.x+Game::BuildingHalfWidth)/Game::HouseSpacing+3.5));
             int y1=std::max(0,(int)std::ceil((minY-c.y-Game::BuildingHalfDepth)/Game::HouseSpacing+3.5));
             int y2=std::min(7,(int)std::floor((maxY-c.y+Game::BuildingHalfDepth)/Game::HouseSpacing+3.5));
+            const double outerRow = c.y + Game::HouseOuterRowOffset;
+            if (maxY >= outerRow - Game::BuildingHalfDepth - .01 && minY <= outerRow + Game::BuildingHalfDepth + .01)
+            {
+                y2 = Game::HouseOuterRow;
+                y1 = std::min(y1, y2);
+            }
             for(int y=y1;y<=y2;++y)for(int x=x1;x<=x2;++x)
             {
-                if((x==3||x==4)&&(y==3||y==4)) continue;
-                if(hitsBox({c.x+(x-3.5)*Game::HouseSpacing,c.y+(y-3.5)*Game::HouseSpacing},Game::BuildingHalfWidth+.01,Game::BuildingHalfDepth+.01)) return false;
+                if (!Game::HasHouseCell(x, y)) continue;
+                if (hitsBox(Game::HouseCellPosition(c, x, y), Game::BuildingHalfWidth + .01, Game::BuildingHalfDepth + .01)) return false;
             }
             for(int building=0;building<3;++building)
                 if(hitsBox(Game::VillageBuilding(v,building),building==2?25.01:Game::BuildingHalfWidth+.01,

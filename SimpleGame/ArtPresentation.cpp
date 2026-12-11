@@ -111,7 +111,8 @@ namespace Art
                     meshes, source.second->Clips().empty() ? "" : r.clip,
                     sampleTime,
                     r.loop,
-                    r.style.enabled ? r.style.expression : 0
+                    r.style.enabled ? r.style.expression : 0,
+                    r.seated
                 );
                 begin = end;
                 for (const auto& triangle : triangles)
@@ -278,7 +279,7 @@ namespace Art
         {
             return false;
         }
-        std::string failure = r.assets.front() + "/" + r.clip;
+        std::string failure = r.assets.front() + "/" + (r.seated ? "Seated" : r.clip);
         if (failures.count(failure))
         {
             return false;
@@ -302,6 +303,7 @@ namespace Art
             Hash(key, &r.unitsPerMeter, sizeof(float));
             Hash(key, &r.yaw, sizeof(float));
             if (r.lyingDown) HashString(key, "lying_down");
+            if (r.seated) HashString(key, "seated_v1");
             Hash(key, &r.loop, sizeof(r.loop));
             const bool depth = r.pixelDepth || r.style.enabled;
             Hash(key, &depth, sizeof(depth));
@@ -332,7 +334,7 @@ namespace Art
                 }
                 auto model = Assets().Load(*asset);
                 std::string clip = r.clip;
-                if (model->Clips().empty())
+                if (r.seated || model->Clips().empty())
                 {
                     clip.clear();
                 }

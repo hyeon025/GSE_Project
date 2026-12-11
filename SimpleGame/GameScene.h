@@ -104,7 +104,12 @@ public:
         VillagePropNode,
         WorldGrassNode,
         PlayerHomeNode,
-        VillageTreasuryNode
+        VillageTreasuryNode,
+        VillageHallNode,
+        VillageHallCourtNode,
+        HeadmanBadgeNode,
+        VillageHallInteriorNode,
+        VillageHallFurnitureNode
     };
 
     Game::Vec Project(Game::Vec p) const
@@ -259,6 +264,36 @@ public:
         return std::min(2.0f, std::min(width / 520.f, height / 325.f));
     }
 
+    float HallZoom() const
+    {
+        return Game::VillageHallZoom((float)width, (float)height,
+                                     Game::VillageHallDefaultZoom((float)width, (float)height) * m_HallZoomFactor);
+    }
+
+    void AdjustHallZoom(int direction)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+        const float base = Game::VillageHallDefaultZoom((float)width, (float)height);
+        m_HallZoomFactor = Game::VillageHallZoom((float)width, (float)height,
+            HallZoom() * std::pow(1.12f, (float)direction)) / base;
+    }
+
+    void ResetHallZoom()
+    {
+        m_HallZoomFactor = 1;
+    }
+
+    Game::Vec ProjectHall(Game::Vec p, int village) const
+    {
+        const float scale = HallZoom();
+        const auto origin = Game::VillageHallCamera(world.player.p, village, width, height, scale);
+        const auto screen = IsometricView::Project({p.x - origin.x, p.y - origin.y, 0});
+        return {width * .5 + screen.x * scale, height * IsometricView::AnchorY + screen.y * scale};
+    }
+
     void DrawQuestArrow(Game::Vec target, float uiScale)
     {
         const bool indoors = world.player.indoors;
@@ -310,7 +345,13 @@ public:
             {PlayerNode}, parent, world, playerMotion,
             [this](const Game::Player& p, const ActorTransform& transform)
             {
-                DrawAt(transform, [&] { Person({}, p.ability, true); });
+                DrawAt(transform, [&]
+                {
+                    const int seat = Game::ActiveHallSeat(p);
+                    const auto chair = seat >= 0 ? Game::VillageHallChairPosition(Game::VillageHallAt(p.p), seat) : p.p;
+                    Person({chair.x - p.p.x, chair.y - p.p.y}, p.ability, true,
+                           6, 0, false, false, nullptr, 0, nullptr, seat >= 0);
+                });
             });
         player.data = world.player;
         auto pose = player.LocalTransform();
@@ -337,11 +378,13 @@ public:
             }
         }
         m_InspectedNpc = 0;
+        const int playerHall = Game::VillageHallAt(world.player.p);
         double nearest = 90;
         for (const auto& n : world.npcs)
         {
             double distance = Game::Distance(n.p, world.player.p);
-            if (n.life.alive && !Game::ResidentIndoors(world, n) && distance < nearest)
+            if (n.life.alive && !Game::ResidentIndoors(world, n) && distance < nearest &&
+                Society::HallResidentVisible(playerHall, n.p))
             {
                 nearest = distance;
                 m_InspectedNpc = n.id;
@@ -356,6 +399,10 @@ public:
             {
                 continue;
             }
+            if (!Society::HallResidentVisible(playerHall, n.p))
+            {
+                continue;
+            }
             auto& npc = graph.GetOrCreate<WorldNpcActor>(
                 {NpcNode, n.id},
                 parent,
@@ -366,8 +413,12 @@ public:
                         transform,
                         [&]
                         {
+                            const int hall = Game::VillageHallAt(data.p);
+                            const int seat = Game::ResidentHallSeat(data, hall);
+                            const auto chair = seat >= 0 ? Game::VillageHallChairPosition(hall, seat) : data.p;
+                            const Game::Vec visualPosition(chair.x - data.p.x, chair.y - data.p.y);
                             Person(
-                                {},
+                                visualPosition,
                                 data.ability,
                                 false,
                                 data.archetype,
@@ -375,9 +426,11 @@ public:
                                 data.life.job == Society::Hunter,
                                 data.id == world.story.childId,
                                 &data.motion,
-                                data.life.hitFlash / Society::HitFlashDuration
+                                data.life.hitFlash / Society::HitFlashDuration,
+                                nullptr,
+                                seat >= 0
                             );
-                            auto p = Project({});
+                            const auto p = Project(visualPosition);
                             const Color color = data.life.target ? PixelUi::Health() : PixelUi::Positive();
                             bool inspected = data.id == m_InspectedNpc;
                             if (inspected || data.life.health < data.life.maxHealth)
@@ -401,7 +454,7 @@ public:
                             {
                                 const auto name = data.Name();
                                 const auto job = std::wstring(Society::VillageName(data.life.village)) + L" / " +
-                                    Society::JobName(data.life.job);
+                                    (Society::IsHeadman(world, data) ? L"\uc774\uc7a5" : Society::JobName(data.life.job));
                                 const float labelWidth = 12.f * std::max(job.size(), name.size()) + 18;
                                 const float labelX = (float)p.x - labelWidth * .5f;
                                 const float labelY = (float)p.y - 118 * zoom;
@@ -418,8 +471,24 @@ public:
             npc.modelIndex = i;
             npc.Synchronize();
             const auto pose = npc.LocalTransform();
-            npc.depthOffset = ResidentBuildingDepthOffset(Project({pose.x, pose.y}));
+            const int hall = Game::VillageHallAt(n.p);
+            npc.depthOffset = CharacterSceneryDepth({pose.x, pose.y}, hall, Game::ResidentHallSeat(n, hall));
             npc.streamed = true;
+            if (Society::IsHeadman(world, n))
+            {
+                Place(graph, {HeadmanBadgeNode, n.id}, npc.Id(), {}, n.id == m_InspectedNpc,
+                    [this](bool inspected)
+                    {
+                        const auto feet = Project({});
+                        const float x = (float)feet.x - 36;
+                        const float y = (float)feet.y - (inspected ? 118.f : 79.f) * zoom - 29;
+                        const Color gold = PixelUi::Gold();
+                        PixelUi::Panel(r, 1, x, y, 72, 24, PixelUi::Inset(), gold, 5);
+                        r.Triangle(x + 8, y + 12, x + 13, y + 7, x + 18, y + 12, gold, gold, gold);
+                        r.Triangle(x + 8, y + 12, x + 18, y + 12, x + 13, y + 17, gold, gold, gold);
+                        r.Text(x + 24, y + 3, L"\uc774\uc7a5", gold, 16);
+                    }, ActorLayer::Effects);
+            }
         }
         return player;
     }
@@ -664,6 +733,257 @@ public:
         }
     }
 
+    void DrawVillageHall()
+    {
+        const auto point = Project({});
+        const auto bounds = IsometricView::GroundHalfExtents({Game::VillageHallExteriorHalfWidth + 4, Game::VillageHallExteriorHalfDepth + 4});
+        const IsometricView::Point footprint{Game::VillageHallExteriorHalfWidth, Game::VillageHallExteriorHalfDepth};
+        const double feetX = (width * .5 - point.x) / zoom;
+        const double feetY = (height * IsometricView::AnchorY - point.y) / zoom;
+        const float opacity = feetY >= IsometricView::GroundFrontEdge(feetX, footprint) ? 1.f :
+            SceneryOpacity(point, (float)bounds.x,
+                Game::VillageHallExteriorHeight * IsometricView::HeightScale + (float)bounds.y, (float)bounds.y);
+        r.CachedMesh(Renderer::MeshKind::VillageBuilding, 1030, (float)point.x, (float)point.y,
+            zoom, opacity, [this]
+            {
+                GameScene mesh(r, world);
+                mesh.zoom = 1.f;
+                constexpr float x = Game::VillageHallExteriorHalfWidth;
+                constexpr float y = Game::VillageHallExteriorHalfDepth;
+                constexpr float wallHeight = 78;
+                constexpr float ridge = Game::VillageHallExteriorHeight;
+                const Color darkStone(.36f, .36f, .33f), stone(.62f, .59f, .51f);
+                const Color timber(.23f, .16f, .12f), gold(.86f, .67f, .34f), roofTrim(.23f, .34f, .38f);
+
+                constexpr float door = 19;
+                auto front = [&](float left, float bottom, float right, float top, Color color)
+                {
+                    mesh.Surface({left, -y, bottom}, {right, -y, bottom}, {right, -y, top}, {left, -y, top}, color);
+                };
+                mesh.Surface({-x, y, 0}, {-x, -y, 0}, {-x, -y, wallHeight}, {-x, y, wallHeight}, darkStone);
+                front(-x, 0, -door, wallHeight, stone);
+                front(door, 0, x, wallHeight, stone);
+                front(-door, 52, door, wallHeight, stone);
+                front(-door, 0, door, 52, Color(.095f, .10f, .095f));
+                mesh.Surface({-x, -y, wallHeight}, {-x, y, wallHeight}, {-x, 0, ridge}, darkStone);
+                mesh.Surface({-x - 4, -y - 4, wallHeight}, {x + 4, -y - 4, wallHeight},
+                             {x + 4, 0, ridge}, {-x - 4, 0, ridge}, Color(.25f, .39f, .44f));
+                mesh.Surface({-x - 4, 0, ridge}, {x + 4, 0, ridge},
+                             {x + 4, y + 4, wallHeight}, {-x - 4, y + 4, wallHeight}, Color(.16f, .28f, .32f));
+                mesh.Edge({-x - 4, -y - 4, wallHeight}, {x + 4, -y - 4, wallHeight}, 5, timber);
+                mesh.Edge({-x - 4, -y - 4, wallHeight}, {-x - 4, 0, ridge}, 4, roofTrim);
+                mesh.Edge({-x - 4, 0, ridge}, {-x - 4, y + 4, wallHeight}, 4, roofTrim);
+                mesh.Edge({-x - 4, 0, ridge}, {x + 4, 0, ridge}, 4, roofTrim);
+                for (float z : {10.f, 24.f, 75.f})
+                {
+                    mesh.Edge({-x, y, z}, {-x, -y, z}, 3, timber);
+                    const float edge = z < 52 ? door : 0;
+                    mesh.Edge({-x, -y, z}, {-edge, -y, z}, 3, timber);
+                    mesh.Edge({edge, -y, z}, {x, -y, z}, 3, timber);
+                }
+                for (float column : {-x + 3, -30.f, 30.f, x - 3})
+                {
+                    mesh.Edge({column, -y, 3}, {column, -y, 81}, 7, timber);
+                }
+
+                mesh.Edge({-door, -y, 0}, {-door, -y, 52}, 5, timber);
+                mesh.Edge({door, -y, 0}, {door, -y, 52}, 5, timber);
+                mesh.Edge({-door, -y, 52}, {door, -y, 52}, 5, timber);
+                front(-25, 56, 25, 72, timber);
+                for (float window : {-50.f, 50.f})
+                {
+                    front(window - 13, 31, window + 13, 65, timber);
+                    front(window - 10, 34, window + 10, 62, gold);
+                    mesh.Edge({window - 11, -y, 48}, {window + 11, -y, 48}, 3, timber);
+                    mesh.Edge({window, -y, 33}, {window, -y, 63}, 3, timber);
+                }
+            });
+        const auto plaque = IsometricView::Project({0, -Game::VillageHallExteriorHalfDepth, 63});
+        if (opacity > .6f)
+        {
+            r.Text((float)(point.x + plaque.x * zoom - 28), (float)(point.y + plaque.y * zoom - 10),
+                   L"\uc8fc\ubbfc\uc13c\ud130", PixelUi::Gold(), 14);
+        }
+    }
+
+    bool DrawHallAsset(const char* asset, Game::Vec point)
+    {
+        Art::DrawRequest request;
+        request.assets = {asset};
+        request.x = (float)point.x;
+        request.y = (float)point.y;
+        request.scale = zoom;
+        request.unitsPerMeter = 20;
+        // A large floor triangle can intersect the projected trim and rugs.
+        // Resolve each fragment against the mesh's real depth instead of sorting whole triangles.
+        request.pixelDepth = true;
+        return Art::Draw(r, request);
+    }
+
+    void SyncHallInterior(ActorId scenery, int village)
+    {
+        const auto hall = Game::VillageHallCenter(village);
+        auto& floor = Place(graph, {VillageHallInteriorNode, village}, scenery, hall, 0,
+            [this](int)
+            {
+                const auto p = Project({});
+                if (DrawHallAsset("SM_ENV_Hall_Interior", p))
+                {
+                    return;
+                }
+                r.CachedMesh(Renderer::MeshKind::VillageBuilding, 1021, (float)p.x, (float)p.y, zoom, 1.f, [this]
+                    {
+                        GameScene mesh(r, world);
+                        mesh.zoom = 1.f;
+                        constexpr double w = Game::VillageHallHalfWidth, d = Game::VillageHallHalfDepth;
+                        const Color wood(.42f, .30f, .21f), stone(.61f, .56f, .46f);
+                        auto plane = [&](double x1, double y1, double x2, double y2, double z, Color color)
+                        {
+                            mesh.Surface({x1, y1, z}, {x2, y1, z}, {x2, y2, z}, {x1, y2, z}, color);
+                        };
+                        plane(-w, -d, w, d, 0, wood);
+                        for (double x = -w + 8; x < w; x += 12)
+                        {
+                            mesh.Edge({x, -d, 0}, {x, d, 0}, 1, Color(.30f, .22f, .16f));
+                        }
+                        plane(-26, -d, 26, 41, .5, Color(.30f, .38f, .42f));
+                        plane(76, -66, 136, 64, .5, Color(.39f, .32f, .25f));
+                        mesh.Edge({77, -65, 1}, {77, 63, 1}, 2, Color(.65f, .51f, .32f));
+                        mesh.Edge({135, -65, 1}, {135, 63, 1}, 2, Color(.65f, .51f, .32f));
+                        for (const auto& wall : Game::VillageHallWalls)
+                        {
+                            const double l = wall.x - wall.halfWidth, r = wall.x + wall.halfWidth;
+                            const double f = wall.y - wall.halfDepth, b = wall.y + wall.halfDepth;
+                            const double h = wall.height;
+                            plane(l, f, r, b, h, stone);
+                            mesh.Surface({l, f, 0}, {r, f, 0}, {r, f, h}, {l, f, h}, Color(.43f, .38f, .32f));
+                            mesh.Surface({l, b, 0}, {l, f, 0}, {l, f, h}, {l, b, h}, Color(.37f, .33f, .28f));
+                        }
+                    });
+            }, ActorLayer::Ground);
+        floor.order = 2;
+
+        for (int i = 0; i <= Game::VillageHallSeatCount; ++i)
+        {
+            const auto fixture = i == 0 ? Game::VillageHallCounter : Game::VillageHallChair(i - 1);
+            const auto at = Game::VillageHallPoint(village, fixture.x, fixture.y);
+            auto& furniture = Place(graph, {VillageHallFurnitureNode, village, i}, scenery, at, i,
+                [this](int kind)
+                {
+                    const auto p = Project({});
+                    const char* asset = kind == 0 ? "SM_ENV_Hall_Counter" : "SM_ENV_Hall_Chair";
+                    if (!DrawHallAsset(asset, p))
+                    {
+                        r.CachedMesh(Renderer::MeshKind::VillageBuilding, kind == 0 ? 1012 : 1013, (float)p.x, (float)p.y,
+                        zoom, 1.f, [this, kind]
+                        {
+                            GameScene mesh(r, world);
+                            mesh.zoom = 1.f;
+                            if (kind == 0)
+                            {
+                                const auto prop = Game::VillageHallCounter;
+                                mesh.Prism((float)prop.halfWidth, (float)prop.halfDepth, (float)prop.height,
+                                           Color(.32f, .22f, .15f), Color(.46f, .32f, .22f), Color(.64f, .46f, .29f));
+                                mesh.Surface({-9, -3, 25}, {7, -3, 25}, {7, 4, 25}, {-9, 4, 25}, Color(.86f, .80f, .65f));
+                            }
+                            else
+                            {
+                                const auto chair = Game::VillageHallChair(0);
+                                const double x = chair.halfWidth, y = chair.halfDepth, seat = chair.height;
+                                const Color timber(.50f, .33f, .20f), cushion(.47f, .30f, .24f);
+                                for (const double side : {-y + 1, y - 1})
+                                {
+                                    mesh.Edge({-x + 1, side, 0}, {-x + 1, side, seat}, 3, timber);
+                                    mesh.Edge({x - 1, side, 0}, {x - 1, side, seat + 13}, 3, timber);
+                                }
+                                mesh.Surface({-x, -y, seat}, {x, -y, seat}, {x, y, seat}, {-x, y, seat}, cushion);
+                                mesh.Surface({x - 1, -y, seat + 6}, {x - 1, y, seat + 6},
+                                             {x - 1, y, seat + 13}, {x - 1, -y, seat + 13}, timber);
+                            }
+                        });
+                    }
+                    if (kind == 0 || kind == 2)
+                    {
+                        r.Text((float)p.x - 27, (float)p.y - (kind == 0 ? 46 : 43) * zoom,
+                               kind == 0 ? L"\uc548\ub0b4\ub370\uc2a4\ud06c" : L"\ud734\uac8c\uacf5\uac04", PixelUi::Gold(), 13);
+                    }
+                });
+            furniture.depthOffset = RegisterBuildingFootprint(Project(at), {fixture.halfWidth, fixture.halfDepth});
+        }
+    }
+
+    void SyncVillageHall(ActorId scenery, int village)
+    {
+        const auto hall = Game::VillageHallExterior(village);
+        const auto screen = Project(hall);
+        const auto bounds = IsometricView::GroundHalfExtents({Game::VillageHallExteriorHalfWidth + 5, Game::VillageHallExteriorHalfDepth + 67});
+        if (screen.x < -bounds.x * zoom || screen.x > width + bounds.x * zoom ||
+            screen.y < -bounds.y * zoom || screen.y > height + (bounds.y + Game::VillageHallExteriorHeight * IsometricView::HeightScale) * zoom)
+        {
+            return;
+        }
+
+        auto& court = Place(graph, {VillageHallCourtNode, village}, scenery,
+            {hall.x, hall.y - Game::VillageHallExteriorHalfDepth - 31}, 0,
+            [this](int)
+            {
+                const auto point = Project({});
+                r.CachedMesh(Renderer::MeshKind::VillageBuilding, 1034, (float)point.x, (float)point.y, zoom, 1.f, [this]
+                    {
+                        GameScene mesh(r, world);
+                        mesh.zoom = 1.f;
+                        mesh.Surface({-72, -31, 0}, {72, -31, 0}, {72, 31, 0}, {-72, 31, 0}, Color(.42f, .40f, .33f));
+                        for (int y = -28; y < 28; y += 14)
+                        {
+                            for (int x = -72; x < 72; x += 24)
+                            {
+                                const float tone = .49f + .018f * (Game::Hash(x, y, 101) % 5);
+                                mesh.Surface({(double)x, (double)y, 0}, {x + 23., (double)y, 0},
+                                             {x + 23., y + 13., 0}, {(double)x, y + 13., 0},
+                                             Color(tone, tone - .025f, tone - .075f));
+                            }
+                        }
+                    });
+            }, ActorLayer::Ground);
+        court.order = 1;
+
+        auto& actor = Place(graph, {VillageHallNode, village}, scenery, hall, 0,
+            [this](int) { DrawVillageHall(); });
+        actor.depthOffset = RegisterBuildingFootprint(screen, {Game::VillageHallExteriorHalfWidth, Game::VillageHallExteriorHalfDepth});
+    }
+
+    void SyncHallVault(ActorId scenery, int village)
+    {
+        const auto vault = Game::VillageVaultCenter(village);
+        auto& chest = Place(graph, {VillageTreasuryNode, village}, scenery, vault, village,
+            [this](int index)
+            {
+                const auto point = Project({});
+                if (!DrawHallAsset("SM_ENV_Hall_Vault", point))
+                {
+                    r.CachedMesh(Renderer::MeshKind::VillageBuilding, 1000, (float)point.x, (float)point.y,
+                    zoom, 1.f, [this]
+                    {
+                        GameScene mesh(r, world);
+                        mesh.zoom = 1.f;
+                        const Color iron(.24f, .28f, .31f), gold(.77f, .57f, .25f);
+                        mesh.Prism(Game::VillageVaultHalfWidth, Game::VillageVaultHalfDepth, Game::VillageVaultHeight,
+                                   Color(.33f, .20f, .12f), Color(.46f, .29f, .16f), iron);
+                        mesh.Edge({-20, -15, 13}, {20, -15, 13}, 2.5f, gold);
+                        mesh.Edge({-20, 15, 13}, {-20, -15, 13}, 2.5f, gold);
+                        mesh.Edge({-20, -15, 22}, {20, -15, 22}, 2.f, gold);
+                        mesh.Edge({0, -15, 10}, {0, -15, 19}, 4.f, gold);
+                    });
+                }
+                if (Game::Distance(world.player.p, Game::VillageVaultCenter(index)) <= 110)
+                {
+                    r.Text((float)point.x - 26 * zoom, (float)point.y - 44 * zoom,
+                           L"\ub9c8\uc744 \uae08\uace0", PixelUi::Gold(), 13);
+                }
+            });
+        chest.depthOffset = RegisterBuildingFootprint(Project(vault), {Game::VillageVaultHalfWidth, Game::VillageVaultHalfDepth});
+    }
+
     void SyncVillages(ActorId scenery)
     {
         m_BuildingFootprints.clear();
@@ -677,28 +997,7 @@ public:
             SyncVillageProps(scenery, village);
             if (village < world.society.settledVillages)
             {
-                Place(graph, {VillageTreasuryNode, village}, scenery, Society::VillageTreasuryPosition(village),
-                    village, [this](int index)
-                    {
-                        const auto point = Project({});
-                        r.CachedMesh(Renderer::MeshKind::VillageBuilding, 1000, (float)point.x, (float)point.y,
-                            zoom, 1.f, [this]
-                            {
-                                GameScene mesh(r, world);
-                                mesh.zoom = 1.f;
-                                const Color iron(.24f, .28f, .31f), gold(.77f, .57f, .25f);
-                                mesh.Prism(20, 15, 22, Color(.33f, .20f, .12f), Color(.46f, .29f, .16f), iron);
-                                mesh.Edge({-20, -15, 13}, {20, -15, 13}, 2.5f, gold);
-                                mesh.Edge({-20, 15, 13}, {-20, -15, 13}, 2.5f, gold);
-                                mesh.Edge({-20, -15, 22}, {20, -15, 22}, 2.f, gold);
-                                mesh.Edge({0, -15, 10}, {0, -15, 19}, 4.f, gold);
-                            });
-                        if (Game::Distance(world.player.p, Society::VillageTreasuryPosition(index)) <= 110)
-                        {
-                            r.Text((float)point.x - 26 * zoom, (float)point.y - 44 * zoom,
-                                   L"\ub9c8\uc744 \uae08\uace0", PixelUi::Gold(), 13);
-                        }
-                    });
+                SyncVillageHall(scenery, village);
             }
             Place(
                 graph,
@@ -1099,7 +1398,8 @@ public:
         bool child = false,
         const CharacterMotion* motion = nullptr,
         float hitFlash = 0,
-        const LevelOne::Session* encounter = nullptr
+        const LevelOne::Session* encounter = nullptr,
+        bool seated = false
     )
     {
         Game::Vec screen = Project(p);
@@ -1121,7 +1421,7 @@ public:
         appearance.armed = !player && archetype == 0;
         float x = (float)screen.x, y = (float)screen.y;
         Art::DrawRequest imported;
-        const auto* resident = !player && !cameraOverride && id > 0 && id <= (int)world.npcs.size()
+        const auto* resident = !player && (!cameraOverride || m_HallView) && id > 0 && id <= (int)world.npcs.size()
             ? &world.npcs[id - 1] : nullptr;
         if (resident)
         {
@@ -1140,14 +1440,25 @@ public:
         imported.yaw = Art::FacingYaw(appearance.facing);
         const auto* locomotion = player ? &playerMotion : motion;
         const bool moving = locomotion && locomotion->moving;
-        const bool collapsed = player && playerCollapsed && !cameraOverride;
+        const bool collapsed = player && playerCollapsed && (!cameraOverride || m_HallView);
         const float shotTime = resident ? resident->monsterShotAnimation :
             !player ? 0.f : encounter ? encounter->playerShotAnimation :
-            cameraOverride ? 0.f : world.worldAttackAnimation;
-        const bool shooting = shotTime > 0 && !collapsed;
+            cameraOverride && !m_HallView ? 0.f : world.worldAttackAnimation;
+        const bool shooting = shotTime > 0 && !collapsed && !seated;
         imported.clip = locomotion ? locomotion->Clip(shooting) : "Idle";
         imported.normalizedTime = moving;
         imported.seconds = moving ? locomotion->ClipPhase() : world.time;
+        if (seated)
+        {
+            CharacterMotion chairFacing;
+            chairFacing.Update(-1, 0, 0, 0);
+            imported.yaw = Wildlife::Yaw({-1, 0});
+            imported.seated = true;
+            imported.clip = "Idle";
+            imported.seconds = 0;
+            appearance.facing = chairFacing.facing;
+            appearance.pose = CharacterMotion::SeatedPose;
+        }
         if (collapsed)
         {
             imported.lyingDown = true;
@@ -1171,7 +1482,7 @@ public:
         }
         // Cache geometry by pose, but retain asynchronous fallback poses per actor.
         imported.animationStream = player ? 1 : 2 + (std::uint64_t)(unsigned)id;
-        imported.deferAnimation = !imported.lyingDown;
+        imported.deferAnimation = !imported.lyingDown && !seated;
         imported.priorityAnimation = player;
         imported.pixelDepth = true;
         imported.preciseDepth = true;
@@ -1569,23 +1880,51 @@ public:
         camera = oldCamera;
     }
 
+    void RenderHall(int village)
+    {
+        const auto oldCamera = camera;
+        const auto oldZoom = zoom;
+        const bool oldOverride = cameraOverride;
+        zoom = HallZoom();
+        camera = Game::VillageHallCamera(world.player.p, village, width, height, zoom);
+        cameraOverride = true;
+        m_HallView = true;
+        r.Rect(0, 0, (float)width, (float)height, Color(.047f, .040f, .036f));
+        Render(-1, -1, {});
+        m_HallView = false;
+        cameraOverride = oldOverride;
+        zoom = oldZoom;
+        camera = oldCamera;
+    }
+
     void Render(int targetKind, int targetIndex, const std::vector<Game::Site>& sites)
     {
         graph.BeginSync();
         auto root = graph.Group({Root}).Id();
         auto scenery = graph.Group({Scenery}, root).Id();
+        const int hall = Game::VillageHallAt(world.player.p);
         r.SetTerrainProfile((float)world.player.p.x, (float)world.player.p.y, zoom, false, 0.f);
-        SyncWorldGround(scenery);
-        SyncVillages(scenery);
-        const auto home = Game::PlayerHouseCenter();
-        if (Game::Distance(home, world.player.p) < 1400)
+        if (m_HallView)
         {
-            auto& actor = Place(graph, {PlayerHomeNode}, scenery, home, 0,
-                [this](int) { DrawPlayerHouse(); });
-            actor.depthOffset = RegisterBuildingFootprint(Project(home), {39, 35});
+            m_BuildingFootprints.clear();
+            SyncHallInterior(scenery, hall);
+            SyncHallVault(scenery, hall);
         }
-        SyncCharacters();
-        Place(graph,{PlayerRangeNode},root,world.player.p,WorldCombat::Range(world),
+        else
+        {
+            SyncWorldGround(scenery);
+            SyncVillages(scenery);
+            const auto home = Game::PlayerHouseCenter();
+            if (Game::Distance(home, world.player.p) < 1400)
+            {
+                auto& actor = Place(graph, {PlayerHomeNode}, scenery, home, 0,
+                    [this](int) { DrawPlayerHouse(); });
+                actor.depthOffset = RegisterBuildingFootprint(Project(home), {39, 35});
+            }
+        }
+        auto& player = SyncCharacters();
+        player.depthOffset = CharacterSceneryDepth(world.player.p, hall, Game::ActiveHallSeat(world.player));
+        if (!m_HallView) Place(graph,{PlayerRangeNode},root,world.player.p,WorldCombat::Range(world),
             [this](float radius)
             {
                 auto previous=Project({radius,0});
@@ -1601,6 +1940,7 @@ public:
         for(size_t i=0;i<world.worldShots.size();++i)
         {
             const auto& shot=world.worldShots[i];
+            if (Game::VillageHallAt({shot.p.x, shot.p.y}) != hall) continue;
             Place(graph,{WorldShotNode,(std::int64_t)i},root,{shot.p.x,shot.p.y},shot,
                 [this](const Game::WorldProjectile& p)
                 {
@@ -1615,7 +1955,8 @@ public:
         }
         for(const auto& animal:world.wildlife)
         {
-            if(animal.health<=0 || Game::Distance(animal.actor.p,world.player.p)>1200)continue;
+            if(animal.health<=0 || Game::Distance(animal.actor.p,world.player.p)>1200 ||
+               Game::VillageHallAt(animal.actor.p) != hall)continue;
             auto& actor=Place(graph,{AnimalNode,animal.actor.id},root,animal.actor.p,animal,
                 [this](const Game::Animal& a)
                 {
@@ -1653,6 +1994,12 @@ public:
                     }
                 });
             actor.streamed=true;
+        }
+        if (m_HallView)
+        {
+            graph.EndSync();
+            RenderGraph(graph);
+            return;
         }
         int radius = (int)((width * .5f + height) / zoom / 64) + 6;
         int tx = (int)std::floor(world.player.p.x / 32), ty = (int)std::floor(world.player.p.y / 32);
@@ -1747,6 +2094,8 @@ public:
     }
 
 private:
+    bool m_HallView = false;
+    float m_HallZoomFactor = 1;
     struct BuildingFootprint
     {
         Game::Vec center;
@@ -1763,7 +2112,7 @@ private:
         return bounds.y * zoom;
     }
 
-    double ResidentBuildingDepthOffset(Game::Vec feet) const
+    double CharacterBuildingDepthOffset(Game::Vec feet) const
     {
         double offset = 0;
         for (const auto& building : m_BuildingFootprints)
@@ -1778,11 +2127,25 @@ private:
             const double front = IsometricView::GroundFrontEdge(dx / zoom, building.halfSize) * zoom;
             if (dy >= front)
             {
-                // The building is sorted by its nearest corner. Keep residents in front of the wall at their feet.
+                // The building is sorted by its nearest corner. Keep characters in front of the wall at their feet.
                 offset = std::max(offset, building.screenHalfSize.y - dy + .05 + dy * .001);
             }
         }
         return offset;
+    }
+
+    double CharacterSceneryDepth(Game::Vec position, int hall, int seat) const
+    {
+        const auto screen = Project(position);
+        const double buildings = CharacterBuildingDepthOffset(screen);
+        if (seat < 0)
+        {
+            return buildings;
+        }
+        const auto chair = Game::VillageHallChair(seat);
+        const auto bounds = IsometricView::GroundHalfExtents({chair.halfWidth, chair.halfDepth});
+        const auto chairScreen = Project(Game::VillageHallChairPosition(hall, seat));
+        return std::max(buildings, chairScreen.y - screen.y + bounds.y * zoom + .1);
     }
 
     int m_InspectedNpc = 0;

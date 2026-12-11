@@ -16,6 +16,7 @@ namespace Society
     struct Routine
     {
         double workRemaining = -1, leisureRemaining = 0;
+        double hallVisitDay = -1;
         double leisureX = 0, leisureY = 0, taskX = 0, taskY = 0;
         bool strolling = false;
         int taskActivity = -1;
