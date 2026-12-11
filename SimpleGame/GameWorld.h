@@ -900,6 +900,29 @@ namespace Game
         return hall >= 0 && Distance(p.p, VillageHallRestSpot(hall, p.hallSeat)) < 2 ? p.hallSeat : -1;
     }
 
+    constexpr float HallHealthRecoveryPerSecond = 2.f;
+    constexpr float HallStaminaRecoveryPerSecond = 16.f;
+    constexpr float WorldStaminaRecoveryPerSecond = 6.f;
+
+    inline void RecoverPlayerVitals(World& w, float dt)
+    {
+        auto& p = w.player;
+        if (dt <= 0 || p.health <= 0)
+        {
+            return;
+        }
+        const bool seated = ActiveHallSeat(p) >= 0;
+        const float staminaRate = seated ? HallStaminaRecoveryPerSecond : WorldStaminaRecoveryPerSecond;
+        const float stamina = std::min(100.f, p.stamina + dt * staminaRate);
+        const float health = seated ? std::min(100.f, p.health + dt * HallHealthRecoveryPerSecond) : p.health;
+        if (stamina != p.stamina || health != p.health)
+        {
+            p.stamina = stamina;
+            p.health = health;
+            w.dirty = true;
+        }
+    }
+
     inline int ResidentHallSeat(const Npc& npc, int village)
     {
         const auto& visit = npc.life.routine;

@@ -306,6 +306,30 @@ namespace Story
         }
     }
 
+    constexpr const wchar_t* TreasuryFineLine =
+        L"\uacf5\ub3d9 \uae08\uace0\uc5d0 \uc190\ub300\ub294 \uac78 \ubd24\uc18c. \ub9c8\uc744 \ubc95\ub300\ub85c \ubc8c\uae08\uc744 \ub0b4\uc2dc\uc624.";
+
+    inline const wchar_t* TreasuryRumorLine(const Game::World& w, const Game::Npc& n)
+    {
+        if (!n.life.alive || n.life.village < 0 || n.life.village >= w.society.settledVillages ||
+            w.time >= w.society.villages[n.life.village].treasuryRumorUntil)
+        {
+            return nullptr;
+        }
+        if ((w.player.spouseId == n.id && n.relationship >= 50) || n.id == w.story.childId ||
+            n.origin == 1 || n.freeWill || n.changed)
+        {
+            return nullptr;
+        }
+        static const wchar_t* const rumors[] = {
+            L"\ub204\uac00 \ub9c8\uc744 \uae08\uace0\uc5d0\uc11c \uc740\ud654\ub97c \ud6d4\uccd0 \uac14\ub2e4\uace0 \ud574\uc694.",
+            L"\uae08\uace0\uc5d0\uc11c \uc740\ud654\uac00 \uc0ac\ub77c\uc84c\ub2e4\uc8e0? \uc7a5\ud130\uc5d0\uc11c\ub3c4 \uadf8 \uc598\uae30\ubfd0\uc774\uc5d0\uc694.",
+            L"\uae08\uace0\uc5d0 \ub0a8\uc740 \uc740\ud654\ub85c \uc774\ubc88 \ub2ec \uc0b4\ub9bc\uc744 \uafb8\ub9b4 \uc218 \uc788\uc744\uc9c0 \uac71\uc815\uc774\uc5d0\uc694.",
+            L"\uae08\uace0\uac00 \ud138\ub9b0 \ub4a4\ub85c \ud68c\uad00 \uc55e\uc744 \uc9c0\ub0a0 \ub54c\ub9c8\ub2e4 \ubb38\uc774 \ub2eb\ud614\ub294\uc9c0 \ubcf4\uac8c \ub3fc\uc694."
+        };
+        return rumors[static_cast<unsigned int>(n.id) % (sizeof(rumors) / sizeof(rumors[0]))];
+    }
+
     inline std::wstring NpcLine(const Game::World& w, const Game::Npc& n)
     {
         if (w.player.spouseId == n.id && n.relationship >= 50)
@@ -326,10 +350,9 @@ namespace Story
         {
             return L"\ucc98\uc74c \ud488\uc5c8\ub358 \ub9c8\uc74c\uacfc \ub2e4\ub978 \uae38\uc744 \uace8\ub790\uc5b4\uc694. \ub0b4\uac00 \ubb3c\ub824\ubc1b\uc740 \uac83\ub9cc\uc73c\ub85c \uc0b4 \ud544\uc694\ub294 \uc5c6\uc73c\ub2c8\uae4c\uc694.";
         }
-        if (n.life.alive && n.life.village >= 0 && n.life.village < w.society.settledVillages &&
-            w.time < w.society.villages[n.life.village].treasuryRumorUntil)
+        if (const auto* rumor = TreasuryRumorLine(w, n))
         {
-            return L"\ub204\uac00 \ub9c8\uc744 \uae08\uace0\uc5d0\uc11c \uc740\ud654\ub97c \ud6d4\uccd0 \uac14\ub2e4\uace0 \ud574\uc694.";
+            return rumor;
         }
         if (n.relationship >= 75) return L"\ub2f9\uc2e0\uc774 \ub3cc\uc544\uc624\uba74 \ub9c8\uc74c\uc774 \ub193\uc5ec\uc694. \uc624\ub298\uc740 \uc5b4\ub5a4 \uae38\uc744 \uac78\uc5c8\ub098\uc694?";
         if (n.relationship >= 25) return L"\ub610 \ub9cc\ub098\uc11c \ubc18\uac00\uc6cc\uc694. \uc7a0\uae50 \uc26c\uba74\uc11c \uc774\uc57c\uae30 \ub098\ub20c\uae4c\uc694?";

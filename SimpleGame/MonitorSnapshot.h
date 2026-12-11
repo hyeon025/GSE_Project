@@ -1,5 +1,7 @@
 #pragma once
-#include "GameWorld.h"
+#include "GameStory.h"
+#include "WorldMonitor.h"
+#include "WorldSimulation.h"
 #include <locale>
 #include <sstream>
 
@@ -126,7 +128,8 @@ namespace Monitoring
         unsigned long long sequence,
         unsigned long long timestamp,
         bool paused,
-        bool stopped = false
+        bool stopped = false,
+        const Interaction& interaction = {}
     )
     {
         std::array<VillageTotals, Society::VillageCount> totals;
@@ -180,6 +183,10 @@ namespace Monitoring
         const LevelOne::Session* combat = w.storyBattle.active ? &w.storyBattle
                                           : w.levelOne.active  ? &w.levelOne
                                                                : nullptr;
+        const bool seated = !combat && Game::ActiveHallSeat(w.player) >= 0;
+        const int restVillage = seated ? Game::VillageHallAt(w.player.p) : -1;
+        const bool recovering = !combat && !paused && !stopped && w.player.health > 0;
+        const char* const windows[] = {"none", "dialogue", "inventory", "map", "appearance", "shop", "treasury", "other"};
         int mobs = combat ? AliveEnemies(*combat) : 0;
         int wildlife=0;
         for(const auto& a:w.wildlife)wildlife+=a.health>0;
@@ -203,6 +210,8 @@ namespace Monitoring
             << "\",\"sequence\":" << sequence << ",\"timestampMs\":" << timestamp << ",\"paused\":" << paused
             << ",\"stopped\":" << stopped << ",\"worldTime\":";
         Number(out, w.time);
+        out << ",\"worldHour\":";
+        Number(out, Game::WorldHour(w.time));
         out << ",\"simulationTime\":";
         Number(out, w.society.elapsed);
         out << ",\"tick\":" << w.society.ticks << ",\"counts\":{\"npcAlive\":" << alive
@@ -212,6 +221,13 @@ namespace Monitoring
         Number(out, combat ? combat->health : w.player.health);
         out << ",\"maxHealth\":";
         Number(out, combat ? LevelOne::MaxHealth(*combat) : 100);
+        out << ",\"stamina\":";
+        Number(out, combat ? combat->stamina : w.player.stamina);
+        out << ",\"seated\":" << seated << ",\"restVillage\":" << restVillage << ",\"healthRecoveryPerSecond\":";
+        Number(out, recovering && seated && w.player.health < 100 ? Game::HallHealthRecoveryPerSecond : 0);
+        out << ",\"staminaRecoveryPerSecond\":";
+        Number(out, recovering && w.player.stamina < 100 ?
+                    (seated ? Game::HallStaminaRecoveryPerSecond : Game::WorldStaminaRecoveryPerSecond) : 0);
         out << ",\"raidGraceSeconds\":";
         Number(out, w.society.playerRaidGrace);
         out << ",\"hitRecoverySeconds\":";
@@ -221,6 +237,17 @@ namespace Monitoring
         Number(out, combat ? combat->p.x : playerPosition.x);
         out << ",\"y\":";
         Number(out, combat ? combat->p.y : playerPosition.y);
+        out << "},\"interaction\":{\"window\":\"" << windows[static_cast<int>(interaction.window)]
+            << "\",\"treasuryVillage\":" << interaction.treasuryVillage << ",\"treasuryRaidRemainingSeconds\":";
+        Number(out, interaction.treasuryRaidRemainingSeconds);
+        out << ",\"treasuryRaidDurationSeconds\":";
+        Number(out, interaction.treasuryRaidDurationSeconds);
+        out << ",\"treasuryFine\":" << interaction.treasuryFine << ",\"treasuryHeadmanId\":" << interaction.treasuryHeadmanId;
+        if (interaction.treasuryFine >= 0)
+        {
+            out << ",\"treasuryFineLine\":";
+            String(out, Story::TreasuryFineLine);
+        }
         out << "},\"combat\":{\"active\":" << (combat != nullptr) << ",\"story\":" << w.storyBattle.active
             << ",\"phase\":" << (combat ? combat->phase : -1) << ",\"encounter\":" << (combat ? combat->encounter : 0)
             << ",\"storedFieldAlive\":" << AliveEnemies(w.levelOne)
@@ -250,7 +277,10 @@ namespace Monitoring
             String(out, Society::VillageName(i));
             const auto& economy = w.society.villages[i];
             out << ",\"x\":" << p.x << ",\"y\":" << p.y << ",\"treasury\":" << economy.treasury
-                << ",\"headmanId\":" << economy.headmanId << ",\"armsTech\":" << economy.armsTech
+                << ",\"headmanId\":" << economy.headmanId << ",\"treasuryGuarded\":" << Society::TreasuryGuarded(w, i)
+                << ",\"treasuryRumorSeconds\":";
+            Number(out, std::max(0.0, economy.treasuryRumorUntil - w.time));
+            out << ",\"armsTech\":" << economy.armsTech
                 << ",\"defenseTech\":" << economy.defenseTech << ",\"tradeTech\":" << economy.tradeTech
                 << ",\"radius\":" << Society::VillageRadius << ",\"housingCapacity\":" << Society::HousingCapacity
                 << ",\"stock\":" << w.society.villages[i].stock << ",\"residents\":" << v.residents
@@ -283,6 +313,11 @@ namespace Monitoring
             String(out, n.Name());
             out << ",\"villageName\":";
             String(out, Society::VillageName(l.village));
+            if (const auto* rumor = Story::TreasuryRumorLine(w, n))
+            {
+                out << ",\"treasuryRumorLine\":";
+                String(out, rumor);
+            }
             out << ",\"job\":" << l.job << ",\"goal\":" << l.goal << ",\"activity\":" << l.activity
                 << ",\"village\":" << l.village << ",\"presentVillage\":" << Game::VillageAt(n.p)
                 << ",\"destination\":" << l.destination << ",\"health\":";

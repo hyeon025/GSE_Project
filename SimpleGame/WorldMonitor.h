@@ -11,6 +11,21 @@ namespace Game
     struct World;
 }
 
+namespace Monitoring
+{
+    enum class Window { None, Dialogue, Inventory, Map, Appearance, Shop, Treasury, Other };
+
+    struct Interaction
+    {
+        Window window = Window::None;
+        int treasuryVillage = -1;
+        float treasuryRaidRemainingSeconds = 0;
+        float treasuryRaidDurationSeconds = 0;
+        int treasuryFine = -1;
+        int treasuryHeadmanId = 0;
+    };
+}
+
 class WorldMonitor
 {
 public:
@@ -18,7 +33,8 @@ public:
     ~WorldMonitor();
     WorldMonitor(const WorldMonitor&) = delete;
     WorldMonitor& operator=(const WorldMonitor&) = delete;
-    void Publish(const Game::World& world, bool paused, bool stopped = false);
+    void Publish(const Game::World& world, bool paused, bool stopped = false,
+                 Monitoring::Interaction interaction = {});
 
 private:
     struct PendingSnapshot;

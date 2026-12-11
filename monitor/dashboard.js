@@ -7,9 +7,13 @@ const names = {
   goals: ["체력", "재산", "깨달음"],
   villages: ["잿빛 마을", "종탑 마을", "강변 마을", "안개숲 마을", "검은나루 마을"],
   abilities: ["육체", "감각", "정신", "운명", "물질", "생명"],
-  events: ["사냥 수확", "물품 판매", "물품 구매", "공격", "사망", "계승자 탄생", "깨달음", "치료", "편지 도착", "이주 출발", "이주 완료", "세금 징수", "기술 발전", "금고 약탈"],
+  events: ["사냥 수확", "물품 판매", "물품 구매", "공격", "사망", "계승자 탄생", "깨달음", "치료", "편지 도착", "이주 출발", "이주 완료", "세금 징수", "기술 발전", "금고 약탈", "금고 약탈 벌금"],
   characters: ["무인 마을", "약탈자 거점", "선량한 마을", "상업 마을", "구도자 마을", "혼합 마을"],
   moods: ["적막", "혼란", "궁핍", "불안", "평온"],
+  windows: new Map([
+    ["none", "없음"], ["dialogue", "대화"], ["inventory", "소지품"], ["map", "지도"],
+    ["appearance", "외형"], ["shop", "상점"], ["treasury", "금고"], ["other", "기타"],
+  ]),
 };
 let snapshot = null;
 let selected = null;
@@ -22,7 +26,6 @@ let mapPoints = [];
 let npcById = new Map();
 let villageOptionsKey = "";
 let simulationRate = null;
-let latestStatus = "waiting";
 const PAGE_SIZE = 50;
 const number = (v) => typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("ko-KR", {maximumFractionDigits: 1}) : "—";
 const label = (list, index) => list[index] ?? "미상";
@@ -150,9 +153,9 @@ function validSnapshot(s) {
 }
 
 function connection(status, age) {
-  latestStatus = status;
   const text = {live: "실시간", paused: "게임 일시정지", stopped: "게임 종료", stale: "갱신 지연", waiting: "게임 대기", error: "데이터 오류", offline: "서버 연결 끊김"};
-  $("connection").textContent = text[status] ?? "데이터 오류";
+  const statusText = text[status] ?? "데이터 오류";
+  $("connection").textContent = statusText;
   $("connection").className = `status ${status === "offline" ? "error" : status}`;
   const messages = {
     waiting: snapshot ? "게임 스냅샷 대기 중. 마지막 수신 데이터가 유지됩니다." : "게임 스냅샷 대기 중",
@@ -164,7 +167,18 @@ function connection(status, age) {
   $("notice").hidden = !messages[status];
   $("notice").textContent = messages[status] ?? "";
   $("metric-state").textContent = status === "live" ? "실시간" : "마지막 수신 상태";
-  if (status !== "live") $("simulation-rate").textContent = status === "paused" ? "0 tick/s · 일시정지" : "—";
+  const rate = simulationRate === null ? "계산 중" : `${number(simulationRate)} tick/s`;
+  $("simulation-rate").textContent = status === "live" ? rate : status === "paused" ? "0 tick/s · 일시정지" : "—";
+  const flow = status === "live" ? rate : status === "paused" ? `${statusText} · 0 tick/s` : statusText;
+  const hour = snapshot?.worldHour;
+  let gameTime = "";
+  if (Number.isFinite(hour) && hour >= 0 && hour <= 24) {
+    const minutes = Math.floor(hour * 60);
+    const hoursText = String(Math.floor(minutes / 60)).padStart(2, "0");
+    const minutesText = String(minutes % 60).padStart(2, "0");
+    gameTime = `게임 시각 ${hoursText}:${minutesText} · `;
+  }
+  $("hall-time").textContent = `${gameTime}시간 흐름 · ${flow}`;
 }
 
 function renderDiagnostics(data, responseMs) {
@@ -230,6 +244,60 @@ function renderSummary() {
   $("clock").textContent = `${new Date(s.timestampMs).toLocaleString("ko-KR")} · 월드 ${number(s.worldTime)}s · tick ${number(s.tick)}`;
   $("session").textContent = `세션 ${s.session} · 메시지 #${s.sequence}`;
   $("download").disabled = false;
+}
+
+function renderHall() {
+  const {player, interaction, villages} = snapshot;
+  const recovery = (rate) => Number.isFinite(rate) ? `${signed(rate)}/초` : "미수신";
+  const restVillage = Number.isInteger(player.restVillage) && player.restVillage >= 0 ? villageName(player.restVillage) : "";
+  $("hall-health").textContent = `${number(player.health)} / ${number(player.maxHealth)} · ${recovery(player.healthRecoveryPerSecond)}`;
+  $("hall-stamina").textContent = `${number(player.stamina)} · ${recovery(player.staminaRecoveryPerSecond)}`;
+  $("hall-seat").textContent = typeof player.seated === "boolean"
+    ? player.seated ? ["착석 중", restVillage].filter(Boolean).join(" · ") : "미착석"
+    : "미수신";
+  $("hall-window").textContent = names.windows.get(interaction?.window) ?? "미수신";
+
+  const village = Number.isInteger(interaction?.treasuryVillage) && interaction.treasuryVillage >= 0
+    ? villageName(interaction.treasuryVillage) : "";
+  const remaining = interaction?.treasuryRaidRemainingSeconds;
+  const duration = interaction?.treasuryRaidDurationSeconds;
+  let raid = "미수신";
+  if (Number.isFinite(remaining)) {
+    raid = remaining > 0 ? `${number(remaining)}초 남음` : "진행 중인 약탈 없음";
+    if (remaining > 0 && Number.isFinite(duration) && duration > 0) raid += ` / 총 ${number(duration)}초`;
+  }
+  $("hall-raid").textContent = [village, raid].filter(Boolean).join(" · ");
+
+  const fine = interaction?.treasuryFine;
+  const headman = interaction?.treasuryHeadmanId;
+  const speaker = Number.isInteger(headman) && headman > 0 ? actor(headman) : "";
+  const fined = Number.isInteger(fine) && fine >= 0;
+  $("hall-fine").textContent = fined ? [village, `은화 ${number(fine)}`, speaker].filter(Boolean).join(" · ")
+    : Number.isInteger(fine) ? "없음" : "미수신";
+  const fineLine = $("hall-fine-line");
+  fineLine.textContent = fined && typeof interaction.treasuryFineLine === "string" ? interaction.treasuryFineLine : "";
+  fineLine.hidden = !fineLine.textContent;
+
+  const body = $("hall-vaults");
+  if (!villages.length) {
+    emptyRow(body, 4, "마을 데이터 없음");
+    return;
+  }
+  const rows = document.createDocumentFragment();
+  for (const v of villages) {
+    const row = node("tr");
+    const guard = typeof v.treasuryGuarded === "boolean" ? v.treasuryGuarded ? "경비 중" : "경비 없음" : "미수신";
+    const headmanName = Number.isInteger(v.headmanId) ? v.headmanId > 0 ? actor(v.headmanId) : "공석" : "미수신";
+    const rumor = Number.isFinite(v.treasuryRumorSeconds)
+      ? v.treasuryRumorSeconds > 0 ? `${number(v.treasuryRumorSeconds)}초 남음` : "없음"
+      : "미수신";
+    cell(row, villageName(v.id));
+    cell(row, Number.isFinite(v.treasury) ? `은화 ${number(v.treasury)}` : "—");
+    cell(row, guard, `이장 ${headmanName}`);
+    cell(row, rumor);
+    rows.append(row);
+  }
+  body.replaceChildren(rows);
 }
 
 function renderVillages() {
@@ -352,12 +420,15 @@ function renderDetail() {
     ["계승자", n.successorId ? actor(n.successorId) : "없음"],
   ];
   const dl = node("dl");
+  if (typeof n.treasuryRumorLine === "string" && n.treasuryRumorLine) {
+    dl.append(node("dt", "금고 소문"), node("dd", n.treasuryRumorLine));
+  }
   for (const [title, value] of fields) dl.append(node("dt", title), node("dd", value));
   $("detail").replaceChildren(node("h3", actor(n.id)), dl);
 }
 
 function renderEvents() {
-  const kinds = {violent: [3, 4, 13], economy: [0, 1, 2, 11, 12, 13], life: [5, 6, 7]};
+  const kinds = {violent: [3, 4, 13, 14], economy: [0, 1, 2, 11, 12, 13, 14], life: [5, 6, 7], treasury: [13, 14]};
   const filter = $("event-kind").value;
   const rows = document.createDocumentFragment();
   const events = snapshot.events.filter((e) => filter === "all" || kinds[filter].includes(e.kind));
@@ -366,7 +437,7 @@ function renderEvents() {
     cell(row, `${number(e.time)}s`);
     cell(row, label(names.events, e.kind));
     cell(row, actor(e.actor));
-    cell(row, e.kind >= 11 && e.kind <= 13 ? villageName(e.other) : e.other ? actor(e.other) : "—");
+    cell(row, e.kind >= 11 && e.kind <= 14 ? villageName(e.other) : e.other ? actor(e.other) : "—");
     cell(row, number(e.amount));
     rows.append(row);
   }
@@ -478,7 +549,6 @@ async function poll() {
     if (data.snapshot && !validSnapshot(data.snapshot)) {
       connection("error");
     } else {
-      connection(data.status, data.ageSeconds);
       const s = data.snapshot;
       if (s && (!snapshot || s.session !== snapshot.session || s.sequence > snapshot.sequence)) {
         simulationRate = snapshot && s.session === snapshot.session && s.timestampMs > snapshot.timestampMs && s.tick >= snapshot.tick
@@ -486,10 +556,10 @@ async function poll() {
         if (snapshot && s.session !== snapshot.session) { selected = null; page = 0; affinityPage = 0; }
         snapshot = s;
         npcById = new Map(s.npcs.map((n) => [n.id, n]));
-        renderSummary(); renderVillages(); renderNpcs(); renderEvents(); renderRumors(); renderMap(); renderOperations();
+        renderSummary(); renderHall(); renderVillages(); renderNpcs(); renderEvents(); renderRumors(); renderMap(); renderOperations();
         renderAffinity();
       }
-      if (latestStatus === "live") $("simulation-rate").textContent = simulationRate === null ? "계산 중" : `${number(simulationRate)} tick/s`;
+      connection(data.status, data.ageSeconds);
     }
   } catch (error) {
     connection(reachedServer ? "error" : "offline");
@@ -519,6 +589,10 @@ $("affinity-prev").addEventListener("click", () => { affinityPage--; renderAffin
 $("affinity-next").addEventListener("click", () => { affinityPage++; renderAffinity(); });
 $("affinity-selected-only").addEventListener("change", renderAffinity);
 $("event-kind").addEventListener("change", () => { if (snapshot) renderEvents(); });
+$("hall-events-link").addEventListener("click", () => {
+  $("event-kind").value = "treasury";
+  if (snapshot) renderEvents();
+});
 for (const id of ["rumor-village", "rumor-active"]) $(id).addEventListener("change", renderRumors);
 $("next").addEventListener("click", () => { page++; renderNpcs(); });
 $("refresh").addEventListener("click", poll);

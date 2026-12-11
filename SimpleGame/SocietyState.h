@@ -21,8 +21,7 @@ namespace Society
     constexpr int SilverCap = 1000000;
     constexpr int VillageTechCap = 5;
     constexpr int DefenseHealthPerLevel = 6;
-    constexpr int PlayerTreasuryLootCap = 45;
-    constexpr int NpcTreasuryLootCap = 24;
+    constexpr int TreasuryFineLimit = 12;
 
     inline const wchar_t* VillageName(int village)
     {
@@ -141,7 +140,8 @@ namespace Society
         MigrationCompleted,
         TaxesCollected,
         VillageTechUpgraded,
-        TreasuryRaided
+        TreasuryRaided,
+        TreasuryFine
     };
 
     struct News
@@ -296,7 +296,7 @@ namespace Society
 
     inline void Write(std::ostream& out, const State& s)
     {
-        out << "SOCIETY 6 " << s.initialized << ' ' << s.gold << ' ' << s.elapsed << ' ' << s.accumulator << ' '
+        out << "SOCIETY 7 " << s.initialized << ' ' << s.gold << ' ' << s.elapsed << ' ' << s.accumulator << ' '
             << s.playerCooldown << ' ' << s.ticks << ' ' << s.trades << ' ' << s.raids << ' ' << s.deaths << '\n';
         out << VillageCount << ' ' << s.settledVillages << '\n';
         for (const auto& v : s.villages)
@@ -348,7 +348,7 @@ namespace Society
         int version;
         in >> magic >> version >> s.initialized >> s.gold >> s.elapsed >> s.accumulator >> s.playerCooldown >>
             s.ticks >> s.trades >> s.raids >> s.deaths;
-        if (!in || magic != "SOCIETY" || version < 1 || version > 6 || s.gold < 0 || s.gold > SilverCap ||
+        if (!in || magic != "SOCIETY" || version < 1 || version > 7 || s.gold < 0 || s.gold > SilverCap ||
             !std::isfinite(s.elapsed) || s.elapsed < 0 || !(s.accumulator >= 0 && s.accumulator < .101) ||
             !(s.playerCooldown >= 0 && s.playerCooldown <= 60))
         {
@@ -405,13 +405,15 @@ namespace Society
             Event e;
             in >> e.time >> e.kind >> e.actor >> e.other >> e.amount;
             const bool villageEvent = e.kind >= TaxesCollected;
+            const int lastKind = version >= 7 ? TreasuryFine : (version >= 5 ? TreasuryRaided : MigrationCompleted);
+            const int lootLimit = version >= 7 ? SilverCap / 2 : (e.actor == 0 ? 45 : 24);
             if (!in || !(e.time >= 0 && e.time <= s.elapsed) || e.kind < HuntCompleted ||
-                e.kind > (version >= 5 ? TreasuryRaided : MigrationCompleted) ||
+                e.kind > lastKind ||
                 (e.actor < 0 && (villageEvent || e.actor != WildlifeKiller)) || e.actor > count ||
                 e.other < 0 || e.other > (villageEvent ? storedVillages - 1 : count) ||
                 e.amount < 0 || e.amount > SilverCap ||
-                (e.kind == TreasuryRaided && (e.amount == 0 ||
-                    e.amount > (e.actor == 0 ? PlayerTreasuryLootCap : NpcTreasuryLootCap))))
+                (e.kind == TreasuryRaided && (e.amount == 0 || e.amount > lootLimit)) ||
+                (e.kind == TreasuryFine && (e.actor != 0 || e.amount > TreasuryFineLimit)))
             {
                 return false;
             }

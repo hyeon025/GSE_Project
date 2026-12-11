@@ -81,6 +81,48 @@ int main()
     assert(escaped.str() == "\"\\u0022\\u005c\\u000a\\uac00\"");
     assert(json.find("\"kind\":\"murder\",\"actor\":1,\"victim\":2") != std::string::npos);
     assert(json.find("\"reachMask\":4,\"active\":true") != std::string::npos);
+
+    Game::World hall = world;
+    hall.society.settledVillages = Society::VillageCount;
+    hall.npcs[0].p = Game::VillageHeadmanDesk(0);
+    hall.npcs[0].origin = 0;
+    hall.society.villages[0].headmanId = living.id;
+    hall.society.villages[0].treasuryRumorUntil = hall.time + 20.5;
+    hall.player.p = Game::VillageHallRestSpot(0, 0);
+    hall.player.hallSeat = 0;
+    hall.player.health = 80;
+    hall.player.stamina = 42;
+    Monitoring::Interaction interaction;
+    interaction.window = Monitoring::Window::Dialogue;
+    json = Monitoring::Snapshot(hall, 124, 1, 2000, false, false, interaction);
+    assert(json.find("\"worldHour\":") != std::string::npos);
+    assert(json.find("\"window\":\"dialogue\"") != std::string::npos);
+    assert(json.find("\"stamina\":42,\"seated\":true,\"restVillage\":0,\"healthRecoveryPerSecond\":2,\"staminaRecoveryPerSecond\":16") != std::string::npos);
+    assert(json.find("\"headmanId\":1,\"treasuryGuarded\":true,\"treasuryRumorSeconds\":20.5") != std::string::npos);
+    const auto* rumorLine = Story::TreasuryRumorLine(hall, hall.npcs[0]);
+    assert(rumorLine != nullptr);
+    std::ostringstream expectedRumor;
+    Monitoring::String(expectedRumor, rumorLine);
+    const std::string rumorField = "\"treasuryRumorLine\":" + expectedRumor.str();
+    assert(json.find(rumorField) != std::string::npos);
+
+    interaction.window = Monitoring::Window::Treasury;
+    interaction.treasuryVillage = 0;
+    interaction.treasuryRaidRemainingSeconds = 1.5f;
+    interaction.treasuryRaidDurationSeconds = 2.f;
+    json = Monitoring::Snapshot(hall, 124, 2, 3000, false, false, interaction);
+    assert(json.find("\"window\":\"treasury\",\"treasuryVillage\":0,\"treasuryRaidRemainingSeconds\":1.5,\"treasuryRaidDurationSeconds\":2") != std::string::npos);
+    interaction.treasuryRaidRemainingSeconds = 0;
+    interaction.treasuryFine = 12;
+    interaction.treasuryHeadmanId = living.id;
+    Society::Record(hall, Society::TreasuryFine, 0, 0, 12);
+    hall.time += 21;
+    json = Monitoring::Snapshot(hall, 124, 3, 4000, true, false, interaction);
+    assert(json.find("\"treasuryFine\":12,\"treasuryHeadmanId\":1,\"treasuryFineLine\":\"") != std::string::npos);
+    assert(json.find("\"kind\":14,\"actor\":0,\"other\":0,\"amount\":12") != std::string::npos);
+    assert(json.find("\"healthRecoveryPerSecond\":0,\"staminaRecoveryPerSecond\":0") != std::string::npos);
+    assert(json.find("\"treasuryRumorLine\":") == std::string::npos);
+
     world.levelOne.active = true;
     enemy.kind = LevelOne::Boss;
     enemy.spawnTime = 0;

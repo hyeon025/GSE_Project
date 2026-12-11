@@ -211,6 +211,13 @@ constexpr int PotionPrice = 9;
 int g_InventorySlot = 0, g_InventoryDrag = -1;
 int g_ShopVillage = -1;
 int g_TreasuryVillage = -1;
+constexpr float TreasuryRaidSeconds = 2.f;
+struct TreasuryInteraction
+{
+    float remaining = 0;
+    int fine = -1, speaker = 0;
+};
+TreasuryInteraction g_Treasury;
 EquipmentSlot g_ShopCategory = EquipmentSlot::Weapon;
 bool g_ShopSelling = false;
 
@@ -923,6 +930,37 @@ bool BeginSpouseDivorce(Npc& npc)
     return true;
 }
 
+void UpdateTreasuryRaid(float dt)
+{
+    if (g_Panel != VillageTreasuryPanel || g_Treasury.remaining <= 0)
+    {
+        return;
+    }
+    g_Treasury.remaining = std::max(0.f, g_Treasury.remaining - dt);
+    const auto result = Society::AdvancePlayerTreasuryRaid(g_World, g_TreasuryVillage, g_Treasury.remaining <= 0);
+    if (result.outcome == Society::TreasuryRaidOutcome::Pending)
+    {
+        return;
+    }
+    g_Treasury.remaining = 0;
+    g_Buttons.clear();
+    if (result.outcome == Society::TreasuryRaidOutcome::Caught)
+    {
+        g_Treasury.fine = result.amount;
+        g_Treasury.speaker = result.headmanId;
+        QueueWorldSave();
+    }
+    else if (result.outcome == Society::TreasuryRaidOutcome::Looted)
+    {
+        Notify(L"\uae08\uace0 \uc57d\ud0c8  \uc740\ud654 +" + std::to_wstring(result.amount));
+        QueueWorldSave();
+    }
+    else
+    {
+        Notify(L"\uc9c0\uae08\uc740 \uae08\uace0\ub97c \uc57d\ud0c8\ud560 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.");
+    }
+}
+
 void Act(int action)
 {
     if (g_SleepTimer > 0)
@@ -967,6 +1005,7 @@ void Act(int action)
             (g_TreasuryVillage = Society::NearbyTreasury(g_World)) >= 0)
         {
             g_Panel = VillageTreasuryPanel;
+            g_Treasury = {};
             g_Buttons.clear();
             std::fill(std::begin(g_Keys), std::end(g_Keys), false);
         }
@@ -978,17 +1017,15 @@ void Act(int action)
         {
             g_Panel = 0;
             g_TreasuryVillage = -1;
+            g_Treasury = {};
             g_Buttons.clear();
         }
-        else if (action == TreasuryRaid)
+        else if (action == TreasuryRaid && g_Treasury.remaining <= 0 && g_Treasury.fine < 0 &&
+                 Society::CanRaidTreasury(g_World, g_TreasuryVillage))
         {
-            const int before = g_World.society.gold;
-            if (Society::PlayerRaidTreasury(g_World, g_TreasuryVillage))
-            {
-                Notify(L"\uae08\uace0 \uc57d\ud0c8 \ub7 \uc740\ud654 +" + std::to_wstring(g_World.society.gold - before));
-                g_Buttons.clear();
-                QueueWorldSave();
-            }
+            g_Treasury.remaining = TreasuryRaidSeconds;
+            g_Buttons.clear();
+            UpdateTreasuryRaid(0);
         }
         return;
     }
@@ -1347,7 +1384,7 @@ void Act(int action)
             const auto* headman = Society::Find(g_World, g_World.society.villages[hall].headmanId);
             if (!headman || !headman->life.alive || Distance(headman->p, VillageHeadmanDesk(hall)) > 16)
             {
-                Notify(L"\uc774\uc7a5\uc774 \uc790\ub9ac\ub97c \ube44\uc6e0\uc2b5\ub2c8\ub2e4. \ud734\uac8c\uacf5\uac04\uc758 \uc758\uc790\uc5d0 \uc549\uc73c\uba74 \uae30\ub825\uc774 \ub354 \ube68\ub9ac \ud68c\ubcf5\ub429\ub2c8\ub2e4.");
+                Notify(L"\uc774\uc7a5\uc774 \uc790\ub9ac\ub97c \ube44\uc6e0\uc2b5\ub2c8\ub2e4. \ud734\uac8c\uacf5\uac04\uc758 \uc758\uc790\uc5d0 \uc549\uc73c\uba74 \uccb4\ub825\uacfc \uae30\ub825\uc744 \ud68c\ubcf5\ud569\ub2c8\ub2e4.");
                 return;
             }
             g_TargetKind = 2;
@@ -2315,6 +2352,24 @@ void DrawVillageTreasury()
     const auto* leader = Society::Find(g_World, village.headmanId);
     Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
     PaperPanel(x, y, width, height);
+    if (g_Treasury.fine >= 0)
+    {
+        const auto* headman = Society::Find(g_World, g_Treasury.speaker);
+        Text(x + 24, y + 18, L"\uae08\uace0 \uc57d\ud0c8 \uc801\ubc1c", g_Ink, 22);
+        if (headman)
+        {
+            g_Scene->DrawNpcPortrait(*headman, (x + 93) * g_UiScale, (y + 222) * g_UiScale,
+                                     2.5f * g_UiScale, glfwGetTime());
+        }
+        const std::wstring speaker = headman ? L"\uc774\uc7a5 " + headman->Name() : L"\uc774\uc7a5";
+        Text(x + 174, y + 75, speaker, g_Accent, 16);
+        Wrap(x + 174, y + 106, width - 202, Story::TreasuryFineLine, g_Ink, 16);
+        const std::wstring fineText = g_Treasury.fine > 0 ? L"\ubc8c\uae08 \ub0a9\ubd80  \uc740\ud654 -" + std::to_wstring(g_Treasury.fine) :
+            L"\ubcf4\uc720 \uc740\ud654\uac00 \uc5c6\uc5b4 \uc9d5\uc218\uc561\uc740 0\ub2e2\uc785\ub2c8\ub2e4.";
+        Text(x + 174, y + 184, fineText, PixelUi::Health(), 15);
+        AddButton(x + width - 128, y + height - 54, 104, 34, L"\ud655\uc778", Close);
+        return;
+    }
     Text(x + 24, y + 18, std::wstring(Society::VillageName(g_TreasuryVillage)) + L" \uc8fc\ubbfc\uc13c\ud130", g_Ink, 22);
     Text(x + 24, y + 62, L"\uc774\uc7a5  " + (leader ? leader->Name() : std::wstring(L"\uacf5\uc11d")), g_Accent, 17);
     const bool guarded = Society::TreasuryGuarded(g_World, g_TreasuryVillage);
@@ -2324,9 +2379,23 @@ void DrawVillageTreasury()
          L" \ub7 \ubc29\ubb38 \uc911\uc778 \ud50c\ub808\uc774\uc5b4 " + std::to_wstring(Society::PlayerLevy), g_Muted, 14);
     Text(x + 24, y + 161, L"\ubb34\uae30 " + std::to_wstring(village.armsTech) + L"   \ubc29\uc5b4 " +
          std::to_wstring(village.defenseTech) + L"   \uad50\uc5ed " + std::to_wstring(village.tradeTech), g_Ink, 17);
-    if (g_ToastTime > 0) Wrap(x + 24, y + 197, width - 48, g_Toast, g_Muted, 14);
+    if (g_Treasury.remaining > 0)
+    {
+        Text(x + 24, y + 187, L"\uae08\uace0\ub97c \uc5f4\uace0 \uc788\uc2b5\ub2c8\ub2e4", g_Accent, 14);
+        PixelUi::Meter(Box, x + 24, y + 210, width - 48, 8,
+                       1 - g_Treasury.remaining / TreasuryRaidSeconds, PixelUi::Gold());
+    }
+    else if (g_ToastTime > 0)
+    {
+        Wrap(x + 24, y + 197, width - 48, g_Toast, g_Muted, 14);
+    }
+    else if (village.treasury >= 2)
+    {
+        const int loot = std::min(village.treasury / 2, Society::SilverCap - g_World.society.gold);
+        Text(x + 24, y + 199, L"\uc57d\ud0c8 \uac00\ub2a5\uc561  \uc740\ud654 " + std::to_wstring(loot), g_Muted, 14);
+    }
     AddButton(x + 24, y + height - 54, 152, 34, L"\uae08\uace0 \uc57d\ud0c8", TreasuryRaid,
-              Society::CanRaidTreasury(g_World, g_TreasuryVillage));
+              g_Treasury.remaining <= 0 && Society::CanRaidTreasury(g_World, g_TreasuryVillage));
     AddButton(x + width - 128, y + height - 54, 104, 34, L"\ub2eb\uae30", Close);
 }
 
@@ -3742,11 +3811,6 @@ bool SprintHeld()
 
 void Update(float dt)
 {
-    if (g_Panel == 4)
-    {
-        g_Scene->playerMotion.Stop();
-        return;
-    }
     const bool inventoryOpen = g_Panel == InventoryPanel;
     if (g_SleepTimer > 0)
     {
@@ -3774,6 +3838,7 @@ void Update(float dt)
     {
         if (!g_Focused) return;
         g_World.time += dt;
+        RecoverPlayerVitals(g_World, dt);
         g_Scene->UpdateSociety(dt, false);
         if (!g_Panel)
         {
@@ -3915,6 +3980,7 @@ void Update(float dt)
         g_Panel = 0;
         NotifyRebirth();
     }
+    UpdateTreasuryRaid(dt);
     const int hall = VillageHallAt(g_World.player.p);
     if (g_Dialog && g_TargetKind == 2 &&
         (g_TargetIndex < 0 || g_TargetIndex >= (int)g_World.npcs.size() ||
@@ -3941,6 +4007,7 @@ void Update(float dt)
     }
     if (g_Dialog || g_Panel)
     {
+        RecoverPlayerVitals(g_World, dt);
         if (!g_Dialog) Society::KeepSpouseNearby(g_World);
         g_Scene->playerMotion.Stop();
         return;
@@ -4051,6 +4118,30 @@ void UpdateAudio(float dt, bool encounter)
     GameAudio::ClearEvents();
 }
 
+Monitoring::Interaction MonitorInteraction()
+{
+    using Monitoring::Window;
+    Monitoring::Interaction interaction;
+    switch (g_Panel)
+    {
+    case 0: interaction.window = g_Dialog ? Window::Dialogue : Window::None; break;
+    case 4: interaction.window = Window::Appearance; break;
+    case WorldMapPanel: interaction.window = Window::Map; break;
+    case InventoryPanel: interaction.window = Window::Inventory; break;
+    case VillageShopPanel: interaction.window = Window::Shop; break;
+    case VillageTreasuryPanel:
+        interaction.window = Window::Treasury;
+        interaction.treasuryVillage = g_TreasuryVillage;
+        interaction.treasuryRaidRemainingSeconds = g_Treasury.remaining;
+        interaction.treasuryRaidDurationSeconds = TreasuryRaidSeconds;
+        interaction.treasuryFine = g_Treasury.fine;
+        interaction.treasuryHeadmanId = g_Treasury.speaker;
+        break;
+    default: interaction.window = Window::Other; break;
+    }
+    return interaction;
+}
+
 void Idle()
 {
     if (g_Title)
@@ -4078,9 +4169,9 @@ void Idle()
     UpdateAudio(dt, encounter);
     if (g_Monitor)
     {
-        bool paused = !g_Focused || g_Panel == 4 ||
+        const bool paused = !g_Focused || g_SleepTimer > 0 ||
             (InCombat() && (g_LevelView->paused || CurrentLevel().judgementPending));
-        g_Monitor->Publish(g_World, paused);
+        g_Monitor->Publish(g_World, paused, false, MonitorInteraction());
     }
     g_Autosave += dt;
     if (g_Autosave >= 15)

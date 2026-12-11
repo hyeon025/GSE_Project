@@ -64,6 +64,7 @@ struct WorldMonitor::PendingSnapshot
     Game::World world;
     unsigned long long sequence, timestamp;
     bool paused, stopped;
+    Monitoring::Interaction interaction;
 };
 
 WorldMonitor::WorldMonitor()
@@ -119,7 +120,7 @@ WorldMonitor::~WorldMonitor()
     }
 }
 
-void WorldMonitor::Publish(const Game::World& world, bool paused, bool stopped)
+void WorldMonitor::Publish(const Game::World& world, bool paused, bool stopped, Monitoring::Interaction interaction)
 {
     auto now = std::chrono::steady_clock::now();
     if (m_Path.empty() || (!stopped && now < m_Next))
@@ -129,7 +130,7 @@ void WorldMonitor::Publish(const Game::World& world, bool paused, bool stopped)
     m_Next = now + std::chrono::seconds(1);
     // Capture a stable copy here, then serialize it on the writer thread.
     auto snapshot =
-        std::unique_ptr<PendingSnapshot>(new PendingSnapshot{world, ++m_Sequence, Timestamp(), paused, stopped});
+        std::unique_ptr<PendingSnapshot>(new PendingSnapshot{world, ++m_Sequence, Timestamp(), paused, stopped, interaction});
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_Pending = std::move(snapshot);
@@ -164,7 +165,8 @@ void WorldMonitor::WriteLoop()
             pending->sequence,
             pending->timestamp,
             pending->paused,
-            pending->stopped
+            pending->stopped,
+            pending->interaction
         );
         auto temporary = m_Path + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
         std::ofstream out(temporary.c_str(), std::ios::binary | std::ios::trunc);

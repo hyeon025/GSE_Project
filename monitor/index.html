@@ -33,6 +33,26 @@
       <div><span>플레이어 체력</span><strong id="player-health">—</strong><small id="player-gold">은화 —</small></div>
       <div><span>누적 거래</span><strong id="trades">—</strong><small id="raids">약탈 명중 — / NPC 사망 —</small></div>
     </section>
+    <section class="operations" aria-labelledby="hall-title">
+      <div>
+        <div class="section-title"><h2 id="hall-title">주민센터</h2><span id="hall-time">시간 흐름 —</span></div>
+        <dl>
+          <dt>체력 / 초당 회복</dt><dd id="hall-health">—</dd>
+          <dt>기력 / 초당 회복</dt><dd id="hall-stamina">—</dd>
+          <dt>착석</dt><dd id="hall-seat">—</dd>
+          <dt>열린 창</dt><dd id="hall-window">—</dd>
+          <dt>금고 약탈</dt><dd id="hall-raid">—</dd>
+          <dt>벌금</dt><dd><span id="hall-fine">—</span><div id="hall-fine-line" class="muted" hidden></div></dd>
+        </dl>
+      </div>
+      <div>
+        <div class="section-title"><h2 id="hall-vault-title">마을별 금고</h2><span>소문은 시뮬레이션 시간 기준 · <a href="#events-title" id="hall-events-link">약탈·벌금 기록</a></span></div>
+        <div class="table-scroll event-scroll"><table aria-labelledby="hall-vault-title">
+          <thead><tr><th scope="col">마을</th><th scope="col">금고 잔액</th><th scope="col">경비 / 이장</th><th scope="col">약탈 소문 잔여</th></tr></thead>
+          <tbody id="hall-vaults"><tr><td colspan="4" class="empty">마을 데이터 없음</td></tr></tbody>
+        </table></div>
+      </div>
+    </section>
     <section class="operations" aria-label="위험 및 경제 상태">
       <div>
         <div class="section-title"><h2>위험 알림</h2><span id="alert-count">—</span></div>
@@ -104,7 +124,7 @@
       <div class="filters"><label>전파 마을<select id="rumor-village"><option value="all">모든 마을</option></select></label><label><input id="rumor-active" type="checkbox" checked>현재 퍼지는 소문만</label></div>
       <div class="table-scroll event-scroll"><table><thead><tr><th>사건</th><th>경과</th><th>가해자 / 피해자</th><th>인근 마을 / 좌표</th><th>목격</th><th>전파 마을</th></tr></thead><tbody id="rumors"><tr><td colspan="6" class="empty">소문 없음</td></tr></tbody></table></div>
     </section>
-    <section class="events-section"><div class="section-title"><h2>최근 사건</h2><label>분류 <select id="event-kind"><option value="all">전체 사건</option><option value="violent">공격·사망</option><option value="economy">거래·사냥</option><option value="life">계승·치료·깨달음</option></select></label></div>
+    <section class="events-section"><div class="section-title"><h2 id="events-title" tabindex="-1">최근 사건</h2><label>분류 <select id="event-kind"><option value="all">전체 사건</option><option value="violent">공격·사망</option><option value="economy">거래·사냥</option><option value="life">계승·치료·깨달음</option><option value="treasury">금고 약탈·벌금</option></select></label></div>
       <div class="table-scroll event-scroll"><table><thead><tr><th>월드 시각</th><th>사건</th><th>주체</th><th>상대</th><th>수량 / 값</th></tr></thead><tbody id="events"><tr><td colspan="5" class="empty">사건 없음</td></tr></tbody></table></div>
     </section>
   </main>

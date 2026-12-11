@@ -64,8 +64,7 @@ protected:
             }
         }
         motion.Update(x, y, p.p.x - previous.x, p.p.y - previous.y, sprint);
-        const float staminaRecovery = Game::ActiveHallSeat(p) >= 0 ? 16.f : 6.f;
-        p.stamina = std::min(100.f, p.stamina + dt * staminaRecovery);
+        Game::RecoverPlayerVitals(world, dt);
 
         data = p;
         auto pose = LocalTransform();

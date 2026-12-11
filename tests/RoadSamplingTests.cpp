@@ -151,9 +151,17 @@ int main()
         world.player.p = Game::VillageHallRestSpot(v, 0);
         assert(Game::UseHallChair(world) && Game::ActiveHallSeat(world.player) == 0);
         world.player.stamina = 20;
+        world.player.health = 70;
         walker.AdvanceMovement(.05f);
         assert(world.player.stamina > 20.7f);
+        assert(std::abs(world.player.health - 70.1f) < .001f);
+        // Modal panels use the same recovery routine without advancing player movement.
+        const auto resting = world.player.p;
+        Game::RecoverPlayerVitals(world, 2);
+        assert(std::abs(world.player.health - 74.1f) < .001f && Game::Distance(resting, world.player.p) == 0);
         assert(Game::UseHallChair(world) && Game::ActiveHallSeat(world.player) == -1);
+        Game::RecoverPlayerVitals(world, 1);
+        assert(std::abs(world.player.health - 74.1f) < .001f);
         assert(Game::UseHallChair(world));
         walker.movement = {-1, 0};
         walker.AdvanceMovement(.05f);
