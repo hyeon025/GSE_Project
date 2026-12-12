@@ -135,6 +135,41 @@ namespace Art
             return value ? value : "";
         }
 
+        ArmorFinish PartFinish(const ArmorMaterials& armor, const std::string& mesh)
+        {
+            if (mesh.find("SKM_NPC_Headgear_") == 0) return armor.helmet;
+            if (mesh.find("SKM_NPC_Torso_") == 0 || mesh.find("SKM_NPC_Arms_") == 0) return armor.torso;
+            if (mesh.find("SKM_NPC_Legs_") == 0) return armor.legs;
+            if (mesh.find("SKM_NPC_Feet_") == 0) return armor.boots;
+            return ArmorFinish::None;
+        }
+
+        void ApplyArmor(Triangle& triangle, ArmorFinish finish, const std::string& mesh, const std::string& material)
+        {
+            // Only replace garment surfaces. Keep skin, facial details and boot soles intact.
+            int shade;
+            if (material == "MAT_AOE_NPC_IronDark" || material == "MAT_AOE_NPC_LinenShade")
+                shade = 1;
+            else if (material == "MAT_AOE_NPC_Linen" && mesh == "SKM_NPC_Legs_02_Patched")
+                shade = 3;
+            else if (material == "MAT_AOE_NPC_Iron" || material == "MAT_AOE_NPC_Trousers" ||
+                     material == "MAT_AOE_NPC_Teal" || material == "MAT_AOE_NPC_Moss" ||
+                     material == "MAT_AOE_NPC_Leather" || material == "MAT_AOE_NPC_Linen")
+                shade = 2;
+            else if (material == "MAT_AOE_NPC_LeatherLight")
+                shade = 3;
+            else if (material == "MAT_AOE_NPC_IronEdge" || material == "MAT_AOE_NPC_Brass" ||
+                     material == "MAT_AOE_NPC_MossLight")
+                shade = 4;
+            else
+                return;
+
+            const auto& rgb = ArmorPalette(finish)[shade];
+            for (size_t i = 0; i < rgb.size(); ++i)
+                triangle.color[i] = Styles::Linear(rgb[i]);
+            triangle.paletteRole = PaletteRole::None;
+        }
+
         std::vector<float> Unpack(const cgltf_accessor* accessor)
         {
             if (!accessor || !accessor->count)
@@ -225,6 +260,7 @@ namespace Art
         struct Primitive
         {
             size_t node;
+            std::string material;
             std::vector<float> positions, weights, joints;
             std::vector<size_t> indices;
             std::array<float, 4> color = {{1, 1, 1, 1}};
@@ -538,7 +574,8 @@ namespace Art
                 if (source.material)
                 {
                     auto& mat = *source.material;
-                    p.paletteRole = Styles::Role(Name(mat.name));
+                    p.material = Name(mat.name);
+                    p.paletteRole = Styles::Role(p.material);
                     if (mat.pbr_metallic_roughness.base_color_texture.texture || mat.normal_texture.texture ||
                         mat.emissive_texture.texture)
                     {
@@ -639,7 +676,7 @@ namespace Art
 
     std::vector<Triangle> Model::SampleMeshes(
         const std::vector<std::string>& meshes, const std::string& clip, double seconds,
-        bool loop, unsigned expression, bool seated) const
+        bool loop, unsigned expression, bool seated, ArmorMaterials armor) const
     {
         auto& m = *impl;
         auto world = m.Pose(clip, seconds, loop, seated);
@@ -654,6 +691,7 @@ namespace Art
         std::vector<Triangle> result;
         for (const auto& mesh : meshes)
         {
+            const auto finish = PartFinish(armor, mesh);
             const size_t firstTriangle = result.size();
             for (const auto& p : m.primitives)
             {
@@ -702,17 +740,19 @@ namespace Art
                         vertices[i] = {sum.x / total, sum.y / total, sum.z / total};
                     }
                 }
+                Triangle triangle;
+                triangle.color = p.color;
+                triangle.emission = p.emission;
+                triangle.doubleSided = p.doubleSided;
+                triangle.paletteRole = p.paletteRole;
+                if (finish != ArmorFinish::None)
+                    ApplyArmor(triangle, finish, mesh, p.material);
                 for (size_t i = 0; i < p.indices.size(); i += 3)
                 {
-                    Triangle triangle;
                     for (int k = 0; k < 3; ++k)
                     {
                         triangle.points[k] = vertices[p.indices[i + k]];
                     }
-                    triangle.color = p.color;
-                    triangle.emission = p.emission;
-                    triangle.doubleSided = p.doubleSided;
-                    triangle.paletteRole = p.paletteRole;
                     result.push_back(triangle);
                 }
             }

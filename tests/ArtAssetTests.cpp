@@ -23,6 +23,70 @@ void Finite(const std::vector<Art::Triangle>& mesh)
     }
 }
 
+void CheckArmorMaterials(const Art::Library& library, const std::shared_ptr<Art::Model>& rig)
+{
+    using Finish = Art::ArmorFinish;
+    using Materials = Art::ArmorMaterials;
+    struct Case
+    {
+        const char* slot;
+        int index;
+        Finish Materials::*part;
+        Finish finish;
+    };
+    const Case cases[] = {
+        {"Headgear", 1, &Materials::helmet, Finish::Leather},
+        {"Headgear", 2, &Materials::helmet, Finish::Iron},
+        {"Headgear", 2, &Materials::helmet, Finish::Steel},
+        {"Torso", 3, &Materials::torso, Finish::Leather},
+        {"Torso", 2, &Materials::torso, Finish::Iron},
+        {"Torso", 2, &Materials::torso, Finish::Steel},
+        {"Arms", 3, &Materials::torso, Finish::Leather},
+        {"Arms", 2, &Materials::torso, Finish::Iron},
+        {"Arms", 2, &Materials::torso, Finish::Steel},
+        {"Legs", 1, &Materials::legs, Finish::Cloth},
+        {"Legs", 2, &Materials::legs, Finish::Leather},
+        {"Legs", 3, &Materials::legs, Finish::Steel},
+        {"Feet", 2, &Materials::boots, Finish::Cloth},
+        {"Feet", 1, &Materials::boots, Finish::Leather},
+        {"Feet", 1, &Materials::boots, Finish::Steel}
+    };
+    for (const auto& test : cases)
+    {
+        const auto mesh = library.Part(test.slot, test.index)->mesh;
+        Materials materials;
+        materials.*test.part = test.finish;
+        const auto base = rig->Sample(mesh, "Run", .23);
+        const auto equipped = rig->SampleMeshes({mesh}, "Run", .23, true, 0, false, materials);
+        assert(equipped.size() == base.size());
+        const auto& rgb = Art::ArmorPalette(test.finish)[2];
+        bool foundBaseColor = false;
+        // Other equipped slots must not tint the original outfit after removal.
+        Materials others{Finish::Iron, Finish::Leather, Finish::Cloth, Finish::Steel};
+        others.*test.part = Finish::None;
+        const auto restored = rig->SampleMeshes({mesh}, "Run", .23, true, 0, false, others);
+        assert(restored.size() == base.size());
+        for (size_t i = 0; i < base.size(); ++i)
+        {
+            const auto& a = base[i];
+            const auto& b = equipped[i];
+            assert(restored[i].color == a.color && restored[i].paletteRole == a.paletteRole);
+            for (int k = 0; k < 3; ++k)
+            {
+                assert(a.points[k].x == b.points[k].x && a.points[k].y == b.points[k].y &&
+                       a.points[k].z == b.points[k].z);
+            }
+            if (a.color != b.color || a.paletteRole != b.paletteRole)
+            {
+                assert(a.paletteRole != Art::PaletteRole::Skin && b.paletteRole == Art::PaletteRole::None);
+                if (b.color[0] == Art::Styles::Linear(rgb[0]) && b.color[1] == Art::Styles::Linear(rgb[1]) &&
+                    b.color[2] == Art::Styles::Linear(rgb[2])) foundBaseColor = true;
+            }
+        }
+        assert(foundBaseColor);
+    }
+}
+
 int main()
 {
     Art::Library library;
@@ -53,6 +117,7 @@ int main()
     assert(library.Part("Head", 1) && !library.Part("Head", 0));
     const auto* part = library.Part("Head", 1);
     auto source = library.Load(*part);
+    CheckArmorMaterials(library, source);
     assert(source == library.Load(*part));
     auto bind = source->Sample(part->mesh, "", 0);
     Finite(bind);

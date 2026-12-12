@@ -26,6 +26,7 @@ namespace Art
         // Fixed humanoid pose anchored at ground level under the seat (~14 units high at 30 units/m).
         // Overrides clip and time. Lying down takes precedence.
         bool seated = false;
+        ArmorMaterials armor;
     };
 
     float FacingYaw(CharacterFacing facing);

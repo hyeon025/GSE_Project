@@ -191,6 +191,7 @@ namespace Game
         int bonusPercent;
         EquipmentSlot slot;
         const wchar_t* name;
+        Art::ArmorFinish finish = Art::ArmorFinish::None;
     };
 
     inline const Equipment* EquipmentOffer(int item)
@@ -198,19 +199,19 @@ namespace Game
         static constexpr Equipment offers[EquipmentItemCount] = {
             {12, 12, EquipmentSlot::Weapon, L"\uc0ac\ub0e5 \ud65c"},
             {28, 25, EquipmentSlot::Weapon, L"\uac15\ucca0 \uc11d\uad81"},
-            {16, 8, EquipmentSlot::Armor, L"\uac00\uc8fd \uac11\uc637"},
-            {32, 13, EquipmentSlot::Armor, L"\ucca0 \uac11\uc637"},
-            {10, 3, EquipmentSlot::Helmet, L"\uac00\uc8fd \ud22c\uad6c"},
-            {20, 5, EquipmentSlot::Helmet, L"\ucca0 \ud22c\uad6c"},
-            {35, 7, EquipmentSlot::Helmet, L"\uac15\ucca0 \ud22c\uad6c"},
-            {10, 2, EquipmentSlot::Legs, L"\ucc9c \ubc14\uc9c0"},
-            {18, 4, EquipmentSlot::Legs, L"\uac00\uc8fd \ubc14\uc9c0"},
-            {30, 6, EquipmentSlot::Legs, L"\uac15\ucca0 \uac01\ubc18"},
-            {10, 2, EquipmentSlot::Boots, L"\ucc9c \uc7a5\ud654"},
-            {16, 4, EquipmentSlot::Boots, L"\uac00\uc8fd \uc7a5\ud654"},
-            {26, 5, EquipmentSlot::Boots, L"\uac15\ucca0 \uc7a5\ud654"},
+            {16, 8, EquipmentSlot::Armor, L"\uac00\uc8fd \uac11\uc637", Art::ArmorFinish::Leather},
+            {32, 13, EquipmentSlot::Armor, L"\ucca0 \uac11\uc637", Art::ArmorFinish::Iron},
+            {10, 3, EquipmentSlot::Helmet, L"\uac00\uc8fd \ud22c\uad6c", Art::ArmorFinish::Leather},
+            {20, 5, EquipmentSlot::Helmet, L"\ucca0 \ud22c\uad6c", Art::ArmorFinish::Iron},
+            {35, 7, EquipmentSlot::Helmet, L"\uac15\ucca0 \ud22c\uad6c", Art::ArmorFinish::Steel},
+            {10, 2, EquipmentSlot::Legs, L"\ucc9c \ubc14\uc9c0", Art::ArmorFinish::Cloth},
+            {18, 4, EquipmentSlot::Legs, L"\uac00\uc8fd \ubc14\uc9c0", Art::ArmorFinish::Leather},
+            {30, 6, EquipmentSlot::Legs, L"\uac15\ucca0 \uac01\ubc18", Art::ArmorFinish::Steel},
+            {10, 2, EquipmentSlot::Boots, L"\ucc9c \uc7a5\ud654", Art::ArmorFinish::Cloth},
+            {16, 4, EquipmentSlot::Boots, L"\uac00\uc8fd \uc7a5\ud654", Art::ArmorFinish::Leather},
+            {26, 5, EquipmentSlot::Boots, L"\uac15\ucca0 \uc7a5\ud654", Art::ArmorFinish::Steel},
             {48, 30, EquipmentSlot::Weapon, L"\uac15\ucca0 \uc7a5\uad81"},
-            {52, 16, EquipmentSlot::Armor, L"\uac15\ucca0 \uac11\uc637"},
+            {52, 16, EquipmentSlot::Armor, L"\uac15\ucca0 \uac11\uc637", Art::ArmorFinish::Steel},
         };
         return item >= FirstEquipmentItem && item <= LastEquipmentItem ? &offers[item - FirstEquipmentItem] : nullptr;
     }

@@ -16,6 +16,16 @@ namespace Art
         bool enabled = false;
         unsigned skin = 0, hair = 0, cloth = 0, expression = 0;
     };
+
+    enum class ArmorFinish : unsigned char { None, Cloth, Leather, Iron, Steel };
+
+    struct ArmorMaterials
+    {
+        ArmorFinish helmet = ArmorFinish::None;
+        ArmorFinish torso = ArmorFinish::None;
+        ArmorFinish legs = ArmorFinish::None;
+        ArmorFinish boots = ArmorFinish::None;
+    };
     namespace Styles
     {
         constexpr unsigned SkinCount=5, HairCount=8, NpcClothCount=12, ExpressionCount=6;
@@ -65,6 +75,30 @@ namespace Art
         {
             static const char* names[]={"Gentle","Neutral","Determined","Concerned","Sleepy","Cheerful"};
             return names[index%ExpressionCount];
+        }
+    }
+    // Shared sRGB swatches: outline, shadow, base, light, trim.
+    inline const std::array<Styles::Rgb, 5>& ArmorPalette(ArmorFinish finish)
+    {
+        using Palette = std::array<Styles::Rgb, 5>;
+        static const Palette cloth = {{
+            {{.16f,.14f,.12f}}, {{.38f,.33f,.26f}}, {{.70f,.62f,.47f}}, {{.82f,.75f,.60f}}, {{.96f,.89f,.73f}}
+        }};
+        static const Palette leather = {{
+            {{.16f,.09f,.05f}}, {{.29f,.14f,.08f}}, {{.50f,.26f,.12f}}, {{.68f,.40f,.20f}}, {{.83f,.61f,.29f}}
+        }};
+        static const Palette iron = {{
+            {{.10f,.12f,.14f}}, {{.20f,.23f,.26f}}, {{.36f,.40f,.44f}}, {{.53f,.58f,.62f}}, {{.79f,.82f,.86f}}
+        }};
+        static const Palette steel = {{
+            {{.13f,.19f,.26f}}, {{.36f,.47f,.60f}}, {{.66f,.79f,.91f}}, {{.82f,.91f,.98f}}, {{.98f,.76f,.30f}}
+        }};
+        switch (finish)
+        {
+        case ArmorFinish::Leather: return leather;
+        case ArmorFinish::Iron: return iron;
+        case ArmorFinish::Steel: return steel;
+        default: return cloth;
         }
     }
 }

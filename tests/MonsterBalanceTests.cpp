@@ -232,6 +232,11 @@ namespace
     void CheckEquipment()
     {
         using Game::EquipmentSlot;
+        using Finish = Art::ArmorFinish;
+        for (int item : {7, 9, 13, 16}) assert(Game::EquipmentOffer(item)->finish == Finish::Leather);
+        for (int item : {8, 10}) assert(Game::EquipmentOffer(item)->finish == Finish::Iron);
+        for (int item : {11, 14, 17, 19}) assert(Game::EquipmentOffer(item)->finish == Finish::Steel);
+        for (int item : {12, 15}) assert(Game::EquipmentOffer(item)->finish == Finish::Cloth);
         Game::World world;
         Society::Initialize(world);
         world.player.p = Game::VillageCenter(0);

@@ -50,7 +50,8 @@ namespace Art
         // Seated samples the modular humanoid rig from its bind pose; clip, seconds and loop are ignored.
         std::vector<Triangle> SampleMeshes(
             const std::vector<std::string>& meshes, const std::string& clip, double seconds,
-            bool loop = true, unsigned expression = 0, bool seated = false) const;
+            bool loop = true, unsigned expression = 0, bool seated = false,
+            ArmorMaterials armor = {}) const;
         Matrix Socket(const std::string& node, const std::string& clip, double seconds, bool loop = true) const;
 
     private:

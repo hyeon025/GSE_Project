@@ -112,7 +112,8 @@ namespace Art
                     sampleTime,
                     r.loop,
                     r.style.enabled ? r.style.expression : 0,
-                    r.seated
+                    r.seated,
+                    r.armor
                 );
                 begin = end;
                 for (const auto& triangle : triangles)
@@ -304,6 +305,14 @@ namespace Art
             Hash(key, &r.yaw, sizeof(float));
             if (r.lyingDown) HashString(key, "lying_down");
             if (r.seated) HashString(key, "seated_v1");
+            // Armor materials are baked into the pose, unlike the avatar's cloth palette.
+            const ArmorFinish finishes[] = {r.armor.helmet, r.armor.torso, r.armor.legs, r.armor.boots};
+            if (std::any_of(std::begin(finishes), std::end(finishes),
+                            [](ArmorFinish finish) { return finish != ArmorFinish::None; }))
+            {
+                HashString(key, "armor_finish_v2");
+                Hash(key, finishes, sizeof(finishes));
+            }
             Hash(key, &r.loop, sizeof(r.loop));
             const bool depth = r.pixelDepth || r.style.enabled;
             Hash(key, &depth, sizeof(depth));
@@ -318,7 +327,7 @@ namespace Art
                 HashString(key,"character_style");
                 const unsigned revision=Styles::Revision,expression=r.style.expression%Styles::ExpressionCount;
                 Hash(key,&revision,sizeof(revision));Hash(key,&expression,sizeof(expression));
-                // Colors belong to the draw instance, never the pose cache key.
+                // Skin, hair and cloth palette colors belong to the draw instance.
             }
             std::uint64_t family = key;
             Hash(family, &r.animationStream, sizeof(r.animationStream));

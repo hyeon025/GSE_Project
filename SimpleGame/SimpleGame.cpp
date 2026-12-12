@@ -2037,12 +2037,12 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
             "..14111141..", "...133331...", "....1111....", "............"
         },
         {
-            "............", "..11111111..", "..14444441..", "..14344341..",
+            "............", "..11111111..", "..14455441..", "..14344341..",
             "..14311341..", "..14311341..", "..143..341..", "..143..341..",
             "..143..341..", "..143..341..", "..111..111..", "............"
         },
         {
-            "............", "..111..111..", "..143..341..", "..143..341..",
+            "............", "..111..111..", "..155..551..", "..143..341..",
             "..143..341..", "..143..341..", ".1343..3431.", ".1343..3431.",
             ".1221..1221.", ".1111..1111.", "............", "............"
         },
@@ -2059,26 +2059,42 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
         {{.12f,.21f,.29f}, {.26f,.39f,.45f}, {.46f,.63f,.68f}, {.65f,.78f,.82f}, {.84f,.91f,.91f}},
         {{.17f,.12f,.08f}, {.36f,.24f,.13f}, {.58f,.39f,.20f}, {.83f,.59f,.33f}, {.91f,.73f,.51f}},
         {{.10f,.14f,.17f}, {.51f,.32f,.19f}, {.73f,.48f,.27f}, {.58f,.70f,.74f}, {.87f,.91f,.90f}},
-        {{.17f,.12f,.09f}, {.35f,.23f,.13f}, {.53f,.36f,.23f}, {.70f,.51f,.33f}, {.88f,.73f,.53f}},
-        {{.14f,.18f,.21f}, {.30f,.37f,.41f}, {.47f,.55f,.60f}, {.63f,.72f,.75f}, {.88f,.92f,.89f}},
-        {{.14f,.18f,.21f}, {.29f,.36f,.41f}, {.44f,.51f,.56f}, {.63f,.70f,.74f}, {.83f,.89f,.90f}},
-        {{.14f,.13f,.11f}, {.36f,.31f,.26f}, {.50f,.43f,.34f}, {.68f,.62f,.49f}, {.81f,.75f,.60f}},
-        {{.16f,.12f,.10f}, {.34f,.24f,.17f}, {.52f,.36f,.24f}, {.73f,.54f,.34f}, {.84f,.63f,.41f}},
-        {{.16f,.09f,.15f}, {.59f,.38f,.24f}, {.58f,.14f,.24f}, {.90f,.31f,.42f}, {.99f,.75f,.73f}}
     };
-    static_assert(sizeof(sprites) / sizeof(sprites[0]) == sizeof(palettes) / sizeof(palettes[0]), "Missing palette");
-    if (slot + 1 == PotionItem)
+    static const Color potionPalette[5] = {
+        {.16f,.09f,.15f}, {.59f,.38f,.24f}, {.58f,.14f,.24f}, {.90f,.31f,.42f}, {.99f,.75f,.73f}
+    };
+    static constexpr int potionSprite = 11;
+    const int item = slot + 1;
+    auto finish = Art::ArmorFinish::None;
+    if (item == PotionItem)
     {
-        slot = 11;
+        slot = potionSprite;
     }
-    else if (slot >= 8)
+    else if (const auto* offer = EquipmentOffer(item))
     {
+        finish = offer->finish;
         constexpr int equipmentSprites[] = {5, 8, 7, 9, 10};
-        slot = equipmentSprites[(int)EquipmentOffer(slot + 1)->slot];
+        static_assert(sizeof(equipmentSprites) / sizeof(equipmentSprites[0]) == EquipmentSlotCount,
+                      "Missing equipment sprite");
+        slot = equipmentSprites[static_cast<int>(offer->slot)];
+        if (item == 5) slot = 4; // Hunting bow.
+        if (item == 7) slot = 6; // Leather vest.
     }
-    g_Renderer->CachedMesh(Renderer::MeshKind::InventoryIcon, slot, x * g_UiScale, y * g_UiScale,
-        size * g_UiScale / pixels, opacity, [slot]
+    else if (item < BreadItem || item >= FirstEquipmentItem) return;
+
+    constexpr int spriteCount = sizeof(sprites) / sizeof(sprites[0]);
+    const int key = static_cast<int>(finish) * spriteCount + slot;
+    g_Renderer->CachedMesh(Renderer::MeshKind::InventoryIcon, key, x * g_UiScale, y * g_UiScale,
+        size * g_UiScale / pixels, opacity, [slot, finish]
         {
+            const auto* armor = slot >= 6 && slot < potionSprite ? &Art::ArmorPalette(finish) : nullptr;
+            const auto color = [slot, armor](int index)
+            {
+                if (slot == potionSprite) return potionPalette[index];
+                if (!armor) return palettes[slot][index];
+                const auto& rgb = (*armor)[index];
+                return Color(rgb[0], rgb[1], rgb[2]);
+            };
             for (int row = 0; row < pixels; ++row)
             {
                 const char* line = sprites[slot][row];
@@ -2088,7 +2104,7 @@ void DrawInventoryIcon(int slot, float x, float y, float size, float opacity)
                     while (col < pixels && line[col] == line[start]) ++col;
                     if (line[start] != '.')
                     {
-                        g_Renderer->Rect((float)start, (float)row, (float)(col - start), 1, palettes[slot][line[start] - '1']);
+                        g_Renderer->Rect((float)start, (float)row, (float)(col - start), 1, color(line[start] - '1'));
                     }
                 }
             }
@@ -2248,8 +2264,7 @@ void DrawInventory()
     PixelUi::Panel(*g_Renderer, g_UiScale, x + 17, y + 18, previewWidth, previewHeight,
                    PixelUi::Inset(), PixelUi::Edge(), 8);
     Art::DrawRequest preview;
-    preview.assets = g_Scene->PlayerEquipmentRecipe();
-    preview.style = player.profile.style;
+    g_Scene->SetPlayerArt(preview);
     preview.clip = "Idle";
     preview.seconds = glfwGetTime();
     preview.yaw = Art::FacingYaw(CharacterFacing::Front);

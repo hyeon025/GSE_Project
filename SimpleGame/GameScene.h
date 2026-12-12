@@ -31,32 +31,45 @@ public:
     {
     }
 
-    std::vector<std::string> PlayerEquipmentRecipe() const
+    void SetPlayerArt(Art::DrawRequest& request) const
     {
         using Game::EquipmentSlot;
         const auto& player = world.player;
         const auto& assets = Art::Assets();
-        auto recipe = assets.PlayerRecipe(player.profile.hairShape, player.profile.outfit);
-        if (recipe.empty()) return recipe;
+        request.style = player.profile.style;
+        request.armor = {};
+        auto& recipe = request.assets;
+        recipe = assets.PlayerRecipe(player.profile.hairShape, player.profile.outfit);
+        if (recipe.empty()) return;
 
-        const int armor = Game::EquippedItem(player, EquipmentSlot::Armor);
-        const int helmet = Game::EquippedItem(player, EquipmentSlot::Helmet);
-        const int legs = Game::EquippedItem(player, EquipmentSlot::Legs);
-        const int boots = Game::EquippedItem(player, EquipmentSlot::Boots);
-        const int weapon = Game::EquippedItem(player, EquipmentSlot::Weapon);
-
-        int torsoIndex = 0, armsIndex = 0;
-        switch (armor)
+        using Art::ArmorFinish;
+        const auto finish = [&](EquipmentSlot slot)
         {
-        case 7: torsoIndex = 3; armsIndex = 3; break; // Archer torso and leather sleeves.
-        case 8:
-        case 19: torsoIndex = 2; armsIndex = 2; break; // Plate torso and matching sleeves.
-        }
+            const auto* offer = Game::EquipmentOffer(Game::EquippedItem(player, slot));
+            return offer ? offer->finish : ArmorFinish::None;
+        };
+        auto& armor = request.armor;
+        armor.helmet = finish(EquipmentSlot::Helmet);
+        armor.torso = finish(EquipmentSlot::Armor);
+        armor.legs = finish(EquipmentSlot::Legs);
+        armor.boots = finish(EquipmentSlot::Boots);
+        const int weapon = Game::EquippedItem(player, EquipmentSlot::Weapon);
+        const auto metal = [](ArmorFinish material)
+        {
+            return material == ArmorFinish::Iron || material == ArmorFinish::Steel;
+        };
+        const int torsoIndex = armor.torso == ArmorFinish::Leather ? 3 : metal(armor.torso) ? 2 : 0;
         const auto* torso = assets.Part("Torso", torsoIndex);
-        const auto* arms = assets.Part("Arms", armsIndex);
-        const auto* headgear = assets.Part("Headgear", helmet == 9 ? 1 : (helmet == 10 || helmet == 11) ? 2 : 0);
-        const auto* trousers = assets.Part("Legs", legs >= 12 && legs <= 14 ? legs - 11 : 0);
-        const auto* feet = assets.Part("Feet", boots == 15 ? 2 : (boots == 16 || boots == 17) ? 1 : 0);
+        const auto* arms = assets.Part("Arms", torsoIndex);
+        if (!torso || !arms) armor.torso = ArmorFinish::None;
+        const auto* belt = metal(armor.torso) ? assets.Part("Belt", 1) : nullptr;
+        const auto* headgear = assets.Part("Headgear", armor.helmet == ArmorFinish::Leather ? 1 : metal(armor.helmet) ? 2 : 0);
+        const auto* trousers = assets.Part("Legs", armor.legs == ArmorFinish::Cloth ? 1 :
+            armor.legs == ArmorFinish::Leather ? 2 : metal(armor.legs) ? 3 : 0);
+        const auto* feet = assets.Part("Feet", armor.boots == ArmorFinish::Cloth ? 2 : armor.boots != ArmorFinish::None ? 1 : 0);
+        if (!headgear) armor.helmet = ArmorFinish::None;
+        if (!trousers) armor.legs = ArmorFinish::None;
+        if (!feet) armor.boots = ArmorFinish::None;
 
         for (auto& id : recipe)
         {
@@ -66,6 +79,7 @@ public:
             if (part->slot == "Hair" && headgear) id = headgear->id;
             else if (part->slot == "Torso" && torso && arms) id = torso->id;
             else if (part->slot == "Arms" && torso && arms) id = arms->id;
+            else if (part->slot == "Belt" && belt) id = belt->id;
             else if (part->slot == "Legs" && trousers) id = trousers->id;
             else if (part->slot == "Feet" && feet) id = feet->id;
         }
@@ -75,7 +89,6 @@ public:
         {
             if (const auto* bow = assets.Part("Mainhand", 2)) recipe.push_back(bow->id);
         }
-        return recipe;
     }
 
     SceneGraph graph;
@@ -1430,11 +1443,14 @@ public:
         {
             SetNpcArt(imported, *resident);
         }
+        else if (player)
+        {
+            SetPlayerArt(imported);
+        }
         else
         {
-            imported.assets = player ? PlayerEquipmentRecipe()
-                                     : Art::Assets().Recipe((unsigned)id);
-            imported.style = player ? world.player.profile.style : Art::Styles::Npc((unsigned)id);
+            imported.assets = Art::Assets().Recipe((unsigned)id);
+            imported.style = Art::Styles::Npc((unsigned)id);
         }
         imported.hitFlash = hitFlash;
         imported.x = x;
@@ -1806,9 +1822,7 @@ public:
             if (npc) SetNpcArt(art, *npc);
             else
             {
-                const auto& profile = world.player.profile;
-                art.assets = PlayerEquipmentRecipe();
-                art.style = profile.style;
+                SetPlayerArt(art);
             }
             const auto bed = home.Bed();
             const auto p = screen({bed.x + offset, bed.y - 24, 16});
