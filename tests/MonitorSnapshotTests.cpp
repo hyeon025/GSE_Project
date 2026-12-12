@@ -63,6 +63,12 @@ int main()
     auto json = Monitoring::Snapshot(world, 123, 1, 2000, false);
     std::locale::global(oldLocale);
     assert(json.find("\"worldTime\":12.5") != std::string::npos);
+    assert(json.find("\"weather\":{\"name\":") != std::string::npos);
+    assert(json.find("\"pricePercent\":100,\"remainingSeconds\":62.5") != std::string::npos);
+    world.time = Game::WeatherIntervalSeconds;
+    const auto rain = Monitoring::Snapshot(world, 123, 2, 2100, false);
+    assert(rain.find("\"pricePercent\":80,\"remainingSeconds\":75") != std::string::npos);
+    world.time = 12.5;
     assert(json.find("\"raidGraceSeconds\":8.5") != std::string::npos);
     assert(json.find("\"hitRecoverySeconds\":1.5") != std::string::npos);
     assert(json.find("\"npcAlive\":1,\"npcDead\":1,\"npcTotal\":2,\"mobs\":0") != std::string::npos);

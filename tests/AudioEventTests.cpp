@@ -45,6 +45,35 @@ int main()
     ClearEvents();
 
     Game::World world;
+    LevelOne::Session loot;
+    loot.health = LevelOne::MaxHealth(loot);
+    loot.drops.push_back({loot.p, LevelOne::Healing});
+    LevelOne::CollectDrops(loot, 0);
+    assert(bossAudio.count == 0);
+    loot.drops.push_back({loot.p, LevelOne::Soul});
+    loot.drops.push_back({loot.p, LevelOne::Magnet});
+    LevelOne::CollectDrops(loot, 0);
+    assert(bossAudio.count == 1 && bossAudio.events[0].cue == Cue::Pickup);
+    ClearEvents();
+    loot.drops.push_back({loot.p, LevelOne::Weapon});
+    LevelOne::CollectDrops(loot, 0, true);
+    assert(bossAudio.count == 1 && bossAudio.events[0].cue == Cue::Growth);
+    assert(Pending().count == 0);
+    EmitVillageReward(10, 20, 100);
+    assert(Pending().count == 1 && Pending().events[0].cue == Cue::Growth);
+    ClearEvents();
+    EmitVillageReward(10, 20, 0);
+    assert(Pending().count == 0);
+    EmitVillageReward(10, 20, 100);
+    assert(Pending().count == 1 && Pending().events[0].cue == Cue::Trade);
+    ClearEvents();
+    Wildlife::RewardPlayerKill(world, Game::Animal{});
+    assert(Pending().count == 1 && Pending().events[0].cue == Cue::Pickup);
+    ClearEvents();
+    world.player.bread = 1000;
+    Wildlife::RewardPlayerKill(world, Game::Animal{});
+    assert(Pending().count == 0);
+
     world.player.p = {0, 0};
     Game::Animal animal;
     animal.actor.p = {100, 0};

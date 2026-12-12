@@ -13,7 +13,13 @@ namespace GameAudio
         ResidentHurt,
         AffinityGain,
         BossAreaImpact,
-        BossProjectileAttack
+        BossProjectileAttack,
+        Pickup,
+        Trade,
+        Consume,
+        Equip,
+        Growth,
+        Count
     };
 
     enum class Space
@@ -51,6 +57,25 @@ namespace GameAudio
         else if (cue == Cue::PlayerHurt)
         {
             pending.events.back() = {cue, x, y, space};
+        }
+    }
+
+    // The village becomes audible before the final battle's pickup events are drained.
+    inline void EmitVillageReward(double x, double y, int silver)
+    {
+        Cue reward = silver > 0 ? Cue::Trade : Cue::Count;
+        const auto& battle = Pending(Space::Encounter);
+        for (std::size_t i = 0; i < battle.count; ++i)
+        {
+            const Cue cue = battle.events[i].cue;
+            if (cue == Cue::Growth || (cue == Cue::Pickup && reward == Cue::Count))
+            {
+                reward = cue;
+            }
+        }
+        if (reward != Cue::Count)
+        {
+            Emit(reward, x, y);
         }
     }
 

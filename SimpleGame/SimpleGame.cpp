@@ -184,6 +184,8 @@ enum Action
     EquipmentTargetFirst = 430,
     EquipmentCategoryFirst = 450,
     EquipmentSellFirst = 470,
+    SkillTreeOpen = 500,
+    LearnSkillFirst = 510,
     AffinitySelect = 1000
 };
 
@@ -191,6 +193,7 @@ constexpr int WorldMapPanel = 6;
 constexpr int InventoryPanel = 7;
 constexpr int VillageShopPanel = 8;
 constexpr int VillageTreasuryPanel = 9;
+constexpr int SkillTreePanel = 10;
 constexpr unsigned char InventoryLeft = 128, InventoryRight = 129;
 constexpr unsigned char SprintLeft = 130, SprintRight = 131;
 
@@ -207,7 +210,6 @@ constexpr InventoryItem InventoryItems[] = {
     {L"\uae30\uc5b5 \ud30c\ud3b8", L"\uae30\uc5b5\uc774 \uae43\ub4e0 \uc81c\ub2e8\uc5d0 \ubc14\uce60 \uc218 \uc788\uc2b5\ub2c8\ub2e4."}
 };
 static_assert(sizeof(InventoryItems) / sizeof(InventoryItems[0]) == FirstEquipmentItem - 1, "Missing item metadata");
-constexpr int PotionPrice = 9;
 int g_InventorySlot = 0, g_InventoryDrag = -1;
 int g_ShopVillage = -1;
 int g_TreasuryVillage = -1;
@@ -279,6 +281,20 @@ bool InCombat()
 LevelOne::Session& CurrentLevel()
 {
     return g_World.storyBattle.active ? g_World.storyBattle : g_World.levelOne;
+}
+
+void EmitPlayerCue(GameAudio::Cue cue)
+{
+    if (InCombat())
+    {
+        const auto& position = CurrentLevel().p;
+        GameAudio::Emit(cue, position.x, position.y, GameAudio::Space::Encounter);
+    }
+    else
+    {
+        const auto& position = g_World.player.p;
+        GameAudio::Emit(cue, position.x, position.y);
+    }
 }
 
 float UiWidth()
@@ -632,15 +648,10 @@ std::vector<Choice> Choices()
         }
         if (g_NpcEconomy)
         {
-            bool trade = Society::CanTrade(g_World, n);
-            c.push_back(
-                {L"\ube75 \uad6c\ub9e4  /  \uc740\ud654 4",
-                 BuyFood,
-                 trade && n.life.goods > 0 && g_World.society.gold >= 4}
-            );
-            c.push_back(
-                {L"\uc57d\ucd08 \ud310\ub9e4  /  \uc740\ud654 3", SellHerb, trade && p.herbs > 0 && n.life.gold >= 3}
-            );
+            c.push_back({L"\ube75 \uad6c\ub9e4  /  \uc740\ud654 " + std::to_wstring(Society::BreadPrice(g_World)),
+                         BuyFood, Society::CanPlayerTrade(g_World, n, true)});
+            c.push_back({L"\uc57d\ucd08 \ud310\ub9e4  /  \uc740\ud654 " + std::to_wstring(Society::HerbSalePrice(g_World)),
+                         SellHerb, Society::CanPlayerTrade(g_World, n, false)});
             c.push_back(
                 {L"\uacf5\uaca9",
                  AttackNpc,
@@ -710,7 +721,7 @@ std::vector<Choice> Choices()
             if (!st.stage)
             {
                 c.push_back(
-                    {L"\uc57c\uc601\uc9c0\ub97c \ubcf5\uad6c\ud55c\ub2e4  \u00b7  \ubaa9\uc7ac 2", Repair, p.wood >= 2}
+                    {L"\uc57c\uc601\uc9c0 \ubcf5\uad6c  \u00b7  \ubaa9\uc7ac " + std::to_wstring(RepairWood(p)), Repair, p.wood >= RepairWood(p)}
                 );
             }
             else
@@ -752,7 +763,7 @@ std::vector<Choice> Choices()
         case Herb:
             c.push_back(
                 {g_World.time >= st.readyAt
-                     ? L"\ubfcc\ub9ac\ub97c \ub0a8\uae30\uace0 \ucc44\uc9d1\ud55c\ub2e4  \u00b7  \uc57d\ucd08 1"
+                     ? L"\ubfcc\ub9ac\ub97c \ub0a8\uae30\uace0 \ucc44\uc9d1  \u00b7  \uc57d\ucd08 " + std::to_wstring(HerbYield(g_World))
                      : L"\uc0c8 \uc78e\uc774 \uc790\ub77c\uae30\ub97c \uae30\ub2e4\ub9b0\ub2e4",
                  PickHerb,
                  g_World.time >= st.readyAt}
@@ -760,7 +771,7 @@ std::vector<Choice> Choices()
             break;
         case Cache:
             c.push_back(
-                {L"\ub0a8\uc740 \ubcf4\uae09\ud488\uc744 \ucc59\uae34\ub2e4  \u00b7  \ubaa9\uc7ac 2, \ube75 1",
+                {L"\ubcf4\uae09\ud488 \ucc59\uae30\uae30  \u00b7  \ubaa9\uc7ac " + std::to_wstring(CacheWood(g_World)) + L", \ube75 1",
                  TakeCache,
                  st.stage == 0}
             );
@@ -952,6 +963,7 @@ void UpdateTreasuryRaid(float dt)
     }
     else if (result.outcome == Society::TreasuryRaidOutcome::Looted)
     {
+        EmitPlayerCue(GameAudio::Cue::Trade);
         Notify(L"\uae08\uace0 \uc57d\ud0c8  \uc740\ud654 +" + std::to_wstring(result.amount));
         QueueWorldSave();
     }
@@ -978,6 +990,25 @@ void Act(int action)
         if (spouse && Divorce(g_World, *spouse))
         {
             Notify(L"\uc774\ud63c\ud588\uc2b5\ub2c8\ub2e4.", true);
+            QueueWorldSave();
+        }
+        return;
+    }
+    if (action == SkillTreeOpen && !InCombat() && !g_Dialog && !g_World.player.indoors &&
+        (!g_Panel || g_Panel == 2 || g_Panel == SkillTreePanel))
+    {
+        g_Panel = g_Panel == SkillTreePanel ? 0 : SkillTreePanel;
+        g_Buttons.clear();
+        return;
+    }
+    if (g_Panel == SkillTreePanel && action >= LearnSkillFirst &&
+        action < LearnSkillFirst + AbilityCount * SkillsPerTree)
+    {
+        const int index = action - LearnSkillFirst;
+        if (LearnSkill(g_World, static_cast<Ability>(index / SkillsPerTree), index % SkillsPerTree))
+        {
+            EmitPlayerCue(GameAudio::Cue::Growth);
+            g_Buttons.clear();
             QueueWorldSave();
         }
         return;
@@ -1062,15 +1093,9 @@ void Act(int action)
             g_Buttons.clear();
         }
         else if (action == BuyPotion && !g_ShopSelling && g_ShopCategory == EquipmentSlot::Count &&
-                 NearbyVillageShop(g_World) == g_ShopVillage && g_ShopVillage >= 0 &&
-                 g_World.society.gold >= PotionPrice && CanAddPotion(g_World.player))
+                 Society::PlayerBuyPotion(g_World, g_ShopVillage))
         {
-            g_World.society.gold -= PotionPrice;
-            auto& treasury = g_World.society.villages[g_ShopVillage].treasury;
-            treasury = std::min(1000000, treasury + PotionPrice);
-            ++g_World.player.potions;
-            g_World.player.inventory = InventoryLayout(g_World.player);
-            g_World.dirty = true;
+            EmitPlayerCue(GameAudio::Cue::Trade);
             g_Buttons.clear();
             QueueWorldSave();
         }
@@ -1079,6 +1104,7 @@ void Act(int action)
             const int item = FirstEquipmentItem + action - EquipmentBuyFirst;
             if (EquipmentOffer(item)->slot == g_ShopCategory && Society::PlayerBuyMarketEquipment(g_World, g_ShopVillage, item))
             {
+                EmitPlayerCue(GameAudio::Cue::Trade);
                 g_Buttons.clear();
                 QueueWorldSave();
             }
@@ -1088,6 +1114,7 @@ void Act(int action)
             const int item = FirstEquipmentItem + action - EquipmentSellFirst;
             if (EquipmentOffer(item)->slot == g_ShopCategory && Society::PlayerSellMarketEquipment(g_World, g_ShopVillage, item))
             {
+                EmitPlayerCue(GameAudio::Cue::Trade);
                 g_Buttons.clear();
                 QueueWorldSave();
             }
@@ -1139,6 +1166,7 @@ void Act(int action)
             EatBread(player, health, maxHealth);
         if (restored > 0)
         {
+            EmitPlayerCue(GameAudio::Cue::Consume);
             g_World.dirty = true;
             Notify(std::wstring(InventoryItemName(item)) + L" \uc0ac\uc6a9 \ub7 \uccb4\ub825 +" +
                    std::to_wstring((int)std::ceil(restored)));
@@ -1484,6 +1512,7 @@ void Act(int action)
         {
             if (Society::PlayerBuyEquipment(g_World, n, FirstEquipmentItem + gearIndex))
             {
+                EmitPlayerCue(GameAudio::Cue::Trade);
                 g_Buttons.clear();
                 QueueWorldSave();
             }
@@ -1491,7 +1520,10 @@ void Act(int action)
         }
         if (action == BuyFood || action == SellHerb)
         {
-            Society::PlayerTrade(g_World, n, action == BuyFood);
+            if (Society::PlayerTrade(g_World, n, action == BuyFood))
+            {
+                EmitPlayerCue(GameAudio::Cue::Trade);
+            }
             Persist();
             return;
         }
@@ -1608,7 +1640,8 @@ void Act(int action)
                 Notify(Story::Investigate(g_World, s));
                 break;
             case Repair:
-                p.wood -= 2;
+                p.wood -= RepairWood(p);
+                EmitPlayerCue(GameAudio::Cue::Equip);
                 st.stage = 1;
                 p.echo[6] += 8;
                 g_World.Record(Repaired);
@@ -1616,6 +1649,7 @@ void Act(int action)
                 break;
             case Rest:
                 --p.bread;
+                EmitPlayerCue(GameAudio::Cue::Consume);
                 p.health = p.stamina = 100;
                 p.checkpoint = s.p;
                 p.echo[6] += 2;
@@ -1625,7 +1659,8 @@ void Act(int action)
                 );
                 break;
             case PickHerb:
-                ++p.herbs;
+                p.herbs += HerbYield(g_World);
+                EmitPlayerCue(GameAudio::Cue::Pickup);
                 st.readyAt = g_World.time + 120;
                 p.echo[3] += 2;
                 g_World.Record(Gathered);
@@ -1634,8 +1669,9 @@ void Act(int action)
                 );
                 break;
             case TakeCache:
-                p.wood += 2;
+                p.wood += CacheWood(g_World);
                 ++p.bread;
+                EmitPlayerCue(GameAudio::Cue::Pickup);
                 st.stage = 1;
                 p.echo[3] += 3;
                 g_World.Record(Salvaged);
@@ -1643,6 +1679,7 @@ void Act(int action)
                 break;
             case HealHerb:
                 --p.herbs;
+                EmitPlayerCue(GameAudio::Cue::Consume);
                 st.stage = 1;
                 p.echo[1] += 12;
                 p.echo[6] += 3;
@@ -1662,6 +1699,7 @@ void Act(int action)
                 break;
             case Rob:
                 p.bread += 2;
+                EmitPlayerCue(GameAudio::Cue::Pickup);
                 st.stage = 2;
                 p.echo[5] += 12;
                 p.echo[0] += 6;
@@ -1673,6 +1711,7 @@ void Act(int action)
                 p.health -= 16;
                 st.stage = 1;
                 ++p.fragments;
+                EmitPlayerCue(GameAudio::Cue::Pickup);
                 p.echo[3] += 8;
                 p.echo[2] += 3;
                 g_World.Record(Investigated);
@@ -1684,6 +1723,7 @@ void Act(int action)
                 p.stamina -= 35;
                 st.stage = 1;
                 ++p.fragments;
+                EmitPlayerCue(GameAudio::Cue::Pickup);
                 p.echo[3] += 8;
                 g_World.Record(Investigated);
                 Notify(
@@ -1705,6 +1745,7 @@ void Act(int action)
                 const auto lesson = PilgrimLesson(p, s.ability);
                 const int gain = TrainWithPilgrim(g_World, s);
                 if (!gain) return;
+                EmitPlayerCue(GameAudio::Cue::Growth);
                 g_Secondary = lesson;
                 Notify(std::wstring(AbilityName(lesson)) + L" \uc219\ub828\ub3c4 +" + std::to_wstring(gain) +
                        L"  (" + std::to_wstring(p.training[lesson]) + L"/" + std::to_wstring(MaxProficiency) +
@@ -1755,7 +1796,7 @@ void AbilityUse(bool secondary)
     }
     constexpr int innateProficiency = 35;
     const int proficiency = secondary ? p.training[ability] : std::max(innateProficiency, p.training[ability]);
-    const float cost = secondary ? LearnedAbilityCost(proficiency) : 25.f;
+    const float cost = AbilityCost(p, secondary, proficiency);
     if (p.stamina < cost)
     {
         Notify(L"\uae30\ub825\uc774 \ubd80\uc871\ud569\ub2c8\ub2e4.");
@@ -2108,10 +2149,15 @@ void DrawInventoryTooltip(int item, float centerX, float bottom)
         const bool equipped = EquippedItem(g_World.player, offer->slot) == item;
         Text(x + 14, y + 58, equipped ? L"\uac00\ubc29\uc73c\ub85c \ub4dc\ub798\uadf8\ud574 \ud574\uc81c" : L"\uc7a5\ube44 \uce78\uc5d0 \ub4dc\ub798\uadf8\ud574 \ucc29\uc6a9", g_Muted, 13);
     }
+    else if (item == BreadItem)
+    {
+        Wrap(x + 14, y + 35, width - 28, L"\uc0c1\ud638\uc791\uc6a9 \ub300\uc0c1\uc774 \uc5c6\uc744 \ub54c E\ub85c \uba39\uc73c\uba74 \uccb4\ub825\uc744 \ucd5c\ub300 " +
+             std::to_wstring((int)BreadPower(g_World.player)) + L" \ud68c\ubcf5\ud569\ub2c8\ub2e4.", g_Ink, 14);
+    }
     else if (item == PotionItem)
     {
         Wrap(x + 14, y + 35, width - 28, L"\ud035\uc2ac\ub86f\uc5d0\uc11c E\ub85c \ub9c8\uc2dc\uba74 \uccb4\ub825\uc744 \ucd5c\ub300 " +
-             std::to_wstring((int)PotionHealing) + L" \ud68c\ubcf5\ud569\ub2c8\ub2e4.", g_Ink, 14);
+             std::to_wstring((int)PotionPower(g_World.player)) + L" \ud68c\ubcf5\ud569\ub2c8\ub2e4.", g_Ink, 14);
     }
     else
     {
@@ -2250,6 +2296,12 @@ void DrawInventory()
     g_Renderer->Flush();
 }
 
+std::wstring WeatherMarketLabel()
+{
+    const auto weather = WeatherAt(g_World.time);
+    return std::wstring(WeatherName(weather)) + L" \u00b7 \uc2dc\uc138 " + std::to_wstring(WeatherPricePercent(weather)) + L"%";
+}
+
 void DrawEquipmentShop(const Npc* merchant)
 {
     constexpr float width = 640, height = 424, cardWidth = 290, cardHeight = 116;
@@ -2257,6 +2309,7 @@ void DrawEquipmentShop(const Npc* merchant)
     Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
     PaperPanel(x, y, width, height);
     const bool selling = !merchant && g_ShopSelling;
+    Text(x + 270, y + 26, WeatherMarketLabel(), g_Accent, 14);
     Text(x + 24, y + 17, merchant ? merchant->Name() :
          selling ? L"\uc7a5\ube44 \ud310\ub9e4" : L"\ub9c8\uc744 \uc7a5\ube44 \uc0c1\uc810", g_Ink, 22);
     Text(x + 446, y + 26, L"\ubcf4\uc720 \uc740\ud654 " + std::to_wstring(g_World.society.gold), PixelUi::Gold(), 16);
@@ -2288,8 +2341,9 @@ void DrawEquipmentShop(const Npc* merchant)
     {
         const int item = items[i];
         const auto* offer = EquipmentOffer(item);
-        const int price = merchant ? Society::MerchantEquipmentPrice(item) :
-            selling ? Society::MarketEquipmentSalePrice(item) : offer ? offer->price : PotionPrice;
+        const int price = merchant ? Society::MerchantEquipmentPrice(g_World, item) :
+            selling ? Society::MarketEquipmentSalePrice(g_World, item) :
+            offer ? Society::MarketEquipmentPrice(g_World, item) : Society::PotionPrice(g_World);
         const float left = x + 24 + (i % 2) * (cardWidth + 12);
         const float top = y + 105 + (i / 2) * (cardHeight + 10);
         PixelUi::Panel(*g_Renderer, g_UiScale, left, top, cardWidth, cardHeight,
@@ -2297,7 +2351,7 @@ void DrawEquipmentShop(const Npc* merchant)
         DrawInventoryIcon(item - 1, left + 13, top + 13, 48, 1.f);
         Text(left + 74, top + 13, InventoryItemName(item), g_Ink, 17);
         Text(left + 74, top + 39, offer ? EquipmentBonus(item) :
-             L"\uccb4\ub825 \ud68c\ubcf5 +" + std::to_wstring((int)PotionHealing), g_Muted, 14);
+             L"\uccb4\ub825 \ud68c\ubcf5 +" + std::to_wstring((int)PotionPower(g_World.player)), g_Muted, 14);
         Text(left + 16, top + 79, L"\uc740\ud654 " + std::to_wstring(price), PixelUi::Gold(), 15);
         const bool owned = OwnsEquipment(g_World.player, item);
         if (item == PotionItem)
@@ -2305,7 +2359,7 @@ void DrawEquipmentShop(const Npc* merchant)
             AddButton(left + 164, top + 71, 112, 32,
                       g_World.society.gold < price ? L"\uc740\ud654 \ubd80\uc871" :
                       CanAddPotion(g_World.player) ? L"\uad6c\ub9e4" : L"\uac00\ubc29 \ubd80\uc871",
-                      BuyPotion, g_World.society.gold >= price && CanAddPotion(g_World.player));
+                      BuyPotion, Society::CanBuyPotion(g_World, g_ShopVillage));
         }
         else if (selling)
         {
@@ -2794,6 +2848,65 @@ void DrawWorldMap(const Vec* questTarget)
     }
 }
 
+void DrawSkillTree()
+{
+    static const wchar_t* const names[AbilityCount][SkillsPerTree] = {
+        {L"\ub2e8\ub828", L"\uad34\ub825", L"\uac15\uac74"},
+        {L"\ub9e4\uc758 \ub208", L"\uc18d\uc0ac", L"\uc218\uc9d1\uac00"},
+        {L"\ud638\ud761", L"\uc9d1\uc911", L"\ubab0\uc785"},
+        {L"\uc601\ud63c\uc758 \uc6b8\ub9bc", L"\uc2b9\uc804\ubcf4", L"\uad6c\uc0ac\uc77c\uc0dd"},
+        {L"\ubc8c\ubaa9", L"\ubaa9\uacf5", L"\uac15\ud654 \uc678\ud53c"},
+        {L"\uc18c\ud654", L"\uc57d\ud559", L"\uc548\uc2dd"}
+    };
+    static const wchar_t* const effects[AbilityCount][SkillsPerTree] = {
+        {L"\uae30\ubcf8 \uacf5\uaca9\ub825 +8%", L"\uae30\ubcf8 \uacf5\uaca9\ub825 +10%", L"\ubc1b\ub294 \ud53c\ud574 -8%p"},
+        {L"\uc0ac\uac70\ub9ac +35", L"\ubc1c\uc0ac \uac04\uaca9 -10%", L"\uc804\ud22c\uc7a5 \ud761\uc218 \ubc18\uacbd +40"},
+        {L"\uc6d4\ub4dc \uae30\ub825 \ud68c\ubcf5 +2/\ucd08", L"Q \uae30\ub825 \uc18c\ubaa8 -5", L"R \uae30\ub825 \uc18c\ubaa8 -5"},
+        {L"\uc601\ud63c\uc11d \uacbd\ud5d8\uce58 +2", L"\ucd5c\uc885 \uc2b9\ub9ac \uc740\ud654 +25", L"\uc804\ud22c\uc7a5 \ubb34\uc801 \uc2dc\uac04 +0.15\ucd08"},
+        {L"\ubcf4\uae09\ud488 \ubaa9\uc7ac +1", L"\uc57c\uc601\uc9c0 \ubcf5\uad6c \ubaa9\uc7ac -1", L"\ubc1b\ub294 \ud53c\ud574 -6%p"},
+        {L"\ube75 \ud68c\ubcf5\ub7c9 +10", L"\ud3ec\uc158 \ud68c\ubcf5\ub7c9 +20", L"\ud734\uac8c \uc758\uc790 \uccb4\ub825 +3/\ucd08"}
+    };
+    const auto& player = g_World.player;
+    const float x = (UiWidth() - 860) * .5f, y = (UiHeight() - 548) * .5f;
+    Box(0, 0, UiWidth(), UiHeight(), PixelUi::Shade());
+    PaperPanel(x, y, 860, 548);
+    Text(x + 24, y + 19, L"\uacc4\uc5f4 \uc2a4\ud0ac\ud2b8\ub9ac", g_Ink, 22);
+    Text(x + 230, y + 22, L"\ub0a8\uc740 \ud3ec\uc778\ud2b8  " + std::to_wstring(SkillPoints(g_World)), PixelUi::Gold(), 17);
+    AddButton(x + 614, y + 15, 104, 32, L"\ub2a5\ub825  C", Abilities);
+    AddButton(x + 730, y + 15, 106, 32, L"\ub2eb\uae30  K", Close);
+    Text(x + 24, y + 60, L"\uccab \uc2a4\ud0ac\uc744 \uc775\ud788\uba74 \ub450 \uac08\ub798\uac00 \uc5f4\ub9bd\ub2c8\ub2e4. \ub2e4\ub978 \uacc4\uc5f4\uc740 \uc218\ub828\uc73c\ub85c \ud574\uae08\ud558\uc138\uc694.", g_Muted, 14);
+    for (int i = 0; i < AbilityCount; ++i)
+    {
+        const auto ability = static_cast<Ability>(i);
+        const float top = y + 96 + i * 67.f;
+        const bool unlocked = player.ability == ability || player.training[i] || player.skills[i];
+        Text(x + 24, top + 3, AbilityName(ability), unlocked ? g_Accent : g_Muted, 17);
+        Text(x + 24, top + 30, player.ability == ability ? L"\uc120\ucc9c" : unlocked ? L"\uac1c\ubc29" : L"\uc218\ub828 \ud544\uc694", g_Muted, 13);
+        const float lefts[] = {x + 112, x + 375, x + 613};
+        const Color branch = HasSkill(player, ability, 0) ? g_Accent : PixelUi::Edge();
+        Line(x + 332, top + 26, x + 375, top + 26, 2, branch);
+        Line(x + 353, top + 26, x + 353, top + 59, 2, branch);
+        Line(x + 353, top + 59, x + 723, top + 59, 2, branch);
+        Line(x + 723, top + 59, x + 723, top + 52, 2, branch);
+        for (int node = 0; node < SkillsPerTree; ++node)
+        {
+            const float left = lefts[node];
+            const bool learned = HasSkill(player, ability, node);
+            const bool available = CanLearnSkill(g_World, ability, node);
+            const bool hover = available && Hover(left, top, 220, 52);
+            PixelUi::Panel(*g_Renderer, g_UiScale, left, top, 220, 52,
+                           learned || hover ? Color(.12f, .29f, .34f) : PixelUi::Inset(),
+                           learned ? PixelUi::Gold() : available ? g_Accent : PixelUi::Edge(), 6);
+            Text(left + 10, top + 5, names[i][node], learned || available ? g_Ink : g_Muted, 15);
+            Text(left + 158, top + 6, learned ? L"\uc2b5\ub4dd" : available ? L"1P +" : L"\uc7a0\uae40",
+                 learned ? PixelUi::Gold() : available ? g_Accent : g_Muted, 13);
+            Text(left + 10, top + 28, effects[i][node], g_Muted, 13);
+            g_Buttons.push_back({left, top, 220, 52, LearnSkillFirst + i * SkillsPerTree + node, available, L""});
+        }
+    }
+    Text(x + 24, y + 510, L"\ucd5c\uace0 \ub808\ubca8\ub2f9 1P  \u00b7  \uc218\ub828\ub3c4 \ud569\uacc4 5\ub9c8\ub2e4 1P  \u00b7  \ud074\ub9ad\ud558\uba74 1P\ub97c \uc0ac\uc6a9\ud569\ub2c8\ub2e4. \uc2b5\ub4dd\ud55c \uc2a4\ud0ac\uc740 \ub2e4\uc74c \uc0dd\uc5d0\ub3c4 \uc774\uc5b4\uc9d1\ub2c8\ub2e4.", g_Muted, 14);
+}
+
 void SidePanel()
 {
     float x = UiWidth() - 372, y = 104, w = 348, bottom = UiHeight() - 100;
@@ -2816,13 +2929,14 @@ void SidePanel()
     {
         auto& p = g_World.player;
         float row = y + 62;
+        AddButton(x + 158, y + 13, 130, 32, L"\uc2a4\ud0ac\ud2b8\ub9ac  K", SkillTreeOpen);
         Text(x + 20, row, std::wstring(L"\uc120\ucc9c \uacc4\uc5f4  \u00b7  ") + AbilityName(p.ability), g_Accent, 18);
         row =
             Wrap(
                 x + 20,
                 row + 32,
                 w - 40,
-                std::wstring(LearnedActionName(p.ability)) + L"  Q \ub7 \uae30\ub825 25",
+                std::wstring(LearnedActionName(p.ability)) + L"  Q \ub7 \uae30\ub825 " + std::to_wstring((int)AbilityCost(p, false)),
                 g_Muted,
                 14
             ) +
@@ -2852,7 +2966,7 @@ void SidePanel()
         {
             const int proficiency = p.training[g_Secondary];
             Text(x + 20, row + 8, std::wstring(LearnedActionName(g_Secondary)) + L"  R  \u00b7  \uae30\ub825 " +
-                 std::to_wstring((int)LearnedAbilityCost(proficiency)), g_Ink, 15);
+                 std::to_wstring((int)AbilityCost(p, true, proficiency)), g_Ink, 15);
             std::wstring effect;
             switch (g_Secondary)
             {
@@ -3368,6 +3482,31 @@ Color WorldDaylight(double hour)
     return keys[0].light;
 }
 
+const wchar_t* WeatherEvent(Weather weather)
+{
+    switch (weather)
+    {
+    case Weather::Rain: return L"\ube44\ub97c \uba38\uae08\uc740 \uc57d\ucd08\ub97c \ub450 \ubc30\ub85c \ucc44\uc9d1\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.";
+    case Weather::Fog: return L"\uc548\uac1c\uac00 \uc9d9\uc5b4\uc838 \uc77c\ubc18 \ubaac\uc2a4\ud130\uc758 \ud0d0\uc9c0 \uac70\ub9ac\uac00 \uc904\uc5c8\uc2b5\ub2c8\ub2e4.";
+    case Weather::Storm: return L"\ud3ed\ud48d\uc5d0 \ub098\ubb34\uac00 \uc4f0\ub7ec\uc838 \ubcf4\uae09\ud488\uc5d0\uc11c \ubaa9\uc7ac\ub97c 2\uac1c \ub354 \uc5bb\uc2b5\ub2c8\ub2e4.";
+    default: return L"\ub0a0\uc774 \uac1c\uc5b4 \uc2dc\uc7a5 \uc2dc\uc138\uc640 \ubb3c\uc790 \uacf5\uae09\uc774 \ud3c9\uc18c\ub85c \ub3cc\uc544\uc654\uc2b5\ub2c8\ub2e4.";
+    }
+}
+
+void DrawOutdoorWeather()
+{
+    const auto weather = WeatherAt(g_World.time);
+    if (weather == Weather::Clear || !g_Renderer->GetPostProcessing().enabled) return;
+    const float width = UiWidth(), height = UiHeight();
+    if (weather == Weather::Fog)
+    {
+        Box(0, 0, width, height, Color(.71f, .78f, .80f, .28f));
+        return;
+    }
+    const float shade = weather == Weather::Storm ? .26f : .11f;
+    Box(0, 0, width, height, Color(.05f, .12f, .24f, shade * Rain::Intensity(g_World.time, weather)));
+}
+
 void RenderUI()
 {
     if (g_Panel == 4)
@@ -3377,6 +3516,16 @@ void RenderUI()
     }
     g_UiScale = std::min(1.f, std::min(g_Width / 960.f, g_Height / 640.f));
     g_Buttons.clear();
+    if (!g_World.player.indoors && VillageHallAt(g_World.player.p) < 0)
+    {
+        DrawOutdoorWeather();
+    }
+    if (g_Panel == SkillTreePanel)
+    {
+        DrawSkillTree();
+        g_Renderer->Flush();
+        return;
+    }
     Vec questTarget;
     Site prologueSite{};
     const bool hasQuestTarget = Story::FindQuestTarget(g_World, questTarget, &prologueSite);
@@ -3469,6 +3618,19 @@ void RenderUI()
     );
     PaperPanel(w - 224, 14, 208, 54);
     Text(w - 212, 19, WorldClockLabel(Game::WorldHour(g_World.time)), g_Ink, 16);
+    Text(w - 115, 21, WeatherName(WeatherAt(g_World.time)), g_Accent, 14);
+    Text(w - 68, 21, std::to_wstring(WeatherPricePercent(WeatherAt(g_World.time))) + L"%", PixelUi::Gold(), 14);
+    if (showGameHud && Hover(w - 224, 14, 208, 54))
+    {
+        g_HoverTooltip = [w]()
+        {
+            const auto weather = WeatherAt(g_World.time);
+            PaperPanel(w - 370, 74, 354, 96);
+            Text(w - 355, 85, WeatherMarketLabel() + L"  \u00b7  \uae30\ubcf8 \ubcf4\uae09 +" +
+                 std::to_wstring(WeatherRestock(weather)), g_Accent, 14);
+            Wrap(w - 355, 112, 324, WeatherEvent(weather), g_Ink, 14);
+        };
+    }
     const auto location = room >= 0 ? std::wstring(Society::VillageName(room)) + L" \uc8fc\ubbfc\uc13c\ud130" :
         L"\uc8fc\ubbfc " + std::to_wstring(alive) + L"  \u00b7  \uc0ac\ub9dd " + std::to_wstring(g_World.deaths);
     Text(w - 212, 43, location, g_Muted, 12);
@@ -3508,6 +3670,7 @@ void RenderUI()
     IconButton(w - 64, h - 58, SaveNow, L"\uc800\uc7a5");
     if (showGameHud)
     {
+        AddButton(641, 14, 86, 30, L"\uc2a4\ud0ac  K", SkillTreeOpen);
         AddButton(405, 14, 104, 30, L"\uafb8\ubbf8\uae30", AvatarOpen);
         AddButton(519, 14, 112, 30, L"\ud638\uac10\ub3c4  H", AffinityOpen);
         PaperPanel(405, 50, 226, 26);
@@ -3515,10 +3678,10 @@ void RenderUI()
     }
     const bool seated = ActiveHallSeat(p) >= 0;
     AddButton(w - 292, h - 94, 124, 29, std::wstring(LearnedActionName(p.ability)) + L"  Q", CastInnate,
-              p.stamina >= 25 && (!seated || p.ability != Body));
+              p.stamina >= AbilityCost(p, false) && (!seated || p.ability != Body));
     const int proficiency = HasSecondaryAbility(g_Secondary) ? p.training[g_Secondary] : 0;
     AddButton(w - 158, h - 94, 134, 29, std::wstring(LearnedActionName(g_Secondary)) + L"  R",
-              CastAdjacent, proficiency > 0 && p.stamina >= LearnedAbilityCost(proficiency) && (!seated || g_Secondary != Body));
+              CastAdjacent, proficiency > 0 && p.stamina >= AbilityCost(p, true, proficiency) && (!seated || g_Secondary != Body));
     const bool byHome = NearbyHomeAction() == EnterHome;
     const int hallAction = byHome ? 0 : NearbyHallAction();
     const int shopVillage = NearbyVillageShop(g_World);
@@ -3868,8 +4031,7 @@ void Update(float dt)
             return;
         }
         auto& level = CurrentLevel();
-        level.equipmentDamageMultiplier = EquipmentDamageMultiplier(g_World.player);
-        level.equipmentDamageTakenMultiplier = EquipmentDamageTakenMultiplier(g_World.player);
+        ApplyCombatBonuses(g_World.player, level);
         const bool waitingForBoss = LevelOne::HasNextBoss(level);
         if (!waitingForBoss)
         {
@@ -3937,6 +4099,7 @@ void Update(float dt)
         {
             const int silver = Story::ClaimBossClearSilver(g_World);
             g_World.player.p = VillageCenter(Society::NearestVillage(g_World.player.p));
+            GameAudio::EmitVillageReward(g_World.player.p.x, g_World.player.p.y, silver);
             g_Scene->cameraOverride = false;
             g_Scene->playerMotion.Stop();
             g_Panel = 0;
@@ -3960,7 +4123,13 @@ void Update(float dt)
     {
         return;
     }
+    const auto previousWeather = WeatherAt(g_World.time);
     g_World.time += dt;
+    const auto weather = WeatherAt(g_World.time);
+    if (weather != previousWeather && !g_Dialog && !g_Panel && g_ToastTime <= 0)
+    {
+        Notify(WeatherEvent(weather));
+    }
     if (MissedCurfew(g_World.time))
     {
         BeginHomeSleep(true);
@@ -4085,7 +4254,8 @@ void UpdateAudio(float dt, bool encounter)
         context.listenerX = position.x;
         context.listenerY = position.y;
         const int village = Society::NearestVillage(position);
-        const double distance = Distance(position, VillageCenter(village));
+        context.indoors = g_World.player.indoors || VillageHallAt(position) >= 0;
+        const double distance = context.indoors ? 0.0 : Distance(position, VillageCenter(village));
         context.village = (float)std::max(0.0, std::min(1.0, (Society::VillageRadius + 100 - distance) / 350));
         unsigned residents = 0, working = 0;
         float danger = 0;
@@ -4095,13 +4265,16 @@ void UpdateAudio(float dt, bool encounter)
             {
                 ++residents;
                 danger += npc.life.raidWeight;
-                working += npc.life.activity != Society::Recovering;
+                working += npc.life.activity != Society::Recovering && npc.life.activity != Society::Resting;
             }
         }
         if (residents)
         {
             context.danger = danger / residents;
-            context.activity = std::min(1.f, working / 24.f);
+            if (!context.indoors && !HomeHours(g_World.time))
+            {
+                context.activity = std::min(1.f, working / 24.f);
+            }
         }
     }
     g_Audio.Update(dt, context);
@@ -4109,10 +4282,32 @@ void UpdateAudio(float dt, bool encounter)
     const auto& pending = GameAudio::Pending(space);
     if (context.audible)
     {
+        // A distant NPC must not consume the shared cooldown before a nearby hit.
+        const GameAudio::Event* closest[static_cast<unsigned>(GameAudio::Cue::Count)] = {};
         for (size_t i = 0; i < pending.count; ++i)
         {
             const auto& event = pending.events[i];
+            if (!encounter && (event.cue == GameAudio::Cue::Attack ||
+                               event.cue == GameAudio::Cue::MonsterHit ||
+                               event.cue == GameAudio::Cue::ResidentHurt))
+            {
+                auto& selected = closest[static_cast<unsigned>(event.cue)];
+                const double distance = std::hypot(event.x - context.listenerX, event.y - context.listenerY);
+                if (std::isfinite(distance) &&
+                    (!selected || distance < std::hypot(selected->x - context.listenerX, selected->y - context.listenerY)))
+                {
+                    selected = &event;
+                }
+                continue;
+            }
             g_Audio.Play(event.cue, event.x, event.y);
+        }
+        for (const auto* event : closest)
+        {
+            if (event)
+            {
+                g_Audio.Play(event->cue, event->x, event->y);
+            }
         }
     }
     GameAudio::ClearEvents();
@@ -4237,6 +4432,7 @@ void KeyDown(unsigned char key, int, int)
             {
                 if (MoveBagEquipment(g_World, g_InventorySlot, offer->slot))
                 {
+                    EmitPlayerCue(GameAudio::Cue::Equip);
                     g_InventoryDrag = -1;
                     QueueWorldSave();
                 }
@@ -4370,6 +4566,10 @@ void KeyDown(unsigned char key, int, int)
             }
         }
         Society::PlayerAttack(g_World, target);
+    }
+    if (key == 'k')
+    {
+        Act(SkillTreeOpen);
     }
     if (key == 'j')
     {
@@ -4521,6 +4721,10 @@ void Mouse(int button, int state, int x, int y)
             }
             if (moved)
             {
+                if (from >= InventoryCapacity || equipment >= 0)
+                {
+                    EmitPlayerCue(GameAudio::Cue::Equip);
+                }
                 if (slot >= 0)
                 {
                     g_InventorySlot = slot;

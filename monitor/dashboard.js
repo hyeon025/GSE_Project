@@ -178,7 +178,11 @@ function connection(status, age) {
     const minutesText = String(minutes % 60).padStart(2, "0");
     gameTime = `게임 시각 ${hoursText}:${minutesText} · `;
   }
-  $("hall-time").textContent = `${gameTime}시간 흐름 · ${flow}`;
+  const weather = snapshot?.weather;
+  const forecast = typeof weather?.name === "string" && Number.isFinite(weather.pricePercent) &&
+    Number.isFinite(weather.remainingSeconds) && weather.remainingSeconds >= 0
+    ? `날씨 ${weather.name} · 시세 ${number(weather.pricePercent)}% · 다음 날씨까지 ${Math.ceil(weather.remainingSeconds)}초 · ` : "";
+  $("hall-time").textContent = `${gameTime}${forecast}시간 흐름 · ${flow}`;
 }
 
 function renderDiagnostics(data, responseMs) {

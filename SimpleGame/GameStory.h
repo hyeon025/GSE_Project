@@ -750,7 +750,8 @@ namespace Story
         // Closing the encounter also consumes this run's reward in the same saved state.
         battle.active = false;
         battle.bossTimer = 0.f;
-        const int reward = std::min(BossClearSilverReward, 1000000 - w.society.gold);
+        const int bonus = Game::HasSkill(w.player, Game::Fate, 1) ? 25 : 0;
+        const int reward = std::min(BossClearSilverReward + bonus, 1000000 - w.society.gold);
         w.society.gold += reward;
         w.dirty = true;
         return reward;

@@ -448,6 +448,19 @@ public:
         EnsureSession();
         scene.cameraOverride = true;
         scene.camera = Game::Vec(level.p.x, level.p.y);
+        const float remaining = level.bossGroundImpact.remaining;
+        if (remaining > 0 && level.phase == LevelOne::Fighting && scene.r.GetPostProcessing().enabled)
+        {
+            const double elapsed = LevelOne::BossGroundImpactDuration - remaining;
+            const double weight = remaining / LevelOne::BossGroundImpactDuration;
+            const double amplitude = weight * weight / scene.zoom;
+            const auto shake = IsometricView::GroundFromScreen({
+                1.6 * amplitude * std::sin(97.0 * elapsed),
+                3.4 * amplitude * std::cos(76.0 * elapsed)
+            });
+            scene.camera.x += shake.x;
+            scene.camera.y += shake.y;
+        }
         AssignIds(level.drops);
         AssignIds(level.projectiles);
         AssignIds(level.effects);
@@ -459,7 +472,7 @@ public:
         terrain.layer = ActorLayer::Background;
         terrain.draw = [this](const ActorTransform&)
         {
-            scene.r.Terrain((float)level.p.x, (float)level.p.y, scene.zoom, true, (float)(level.seed % 10000));
+            scene.r.Terrain((float)scene.camera.x, (float)scene.camera.y, scene.zoom, true, (float)(level.seed % 10000));
         };
         const bool themedArena = Theme() != nullptr;
         if (themedArena)

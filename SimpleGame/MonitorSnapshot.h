@@ -212,7 +212,13 @@ namespace Monitoring
         Number(out, w.time);
         out << ",\"worldHour\":";
         Number(out, Game::WorldHour(w.time));
-        out << ",\"simulationTime\":";
+        const auto weather = Game::WeatherAt(w.time);
+        constexpr double weatherInterval = Game::WeatherIntervalSeconds;
+        out << ",\"weather\":{\"name\":";
+        String(out, Game::WeatherName(weather));
+        out << ",\"pricePercent\":" << Game::WeatherPricePercent(weather) << ",\"remainingSeconds\":";
+        Number(out, weatherInterval - std::fmod(std::max(w.time, 0.0), weatherInterval));
+        out << "},\"simulationTime\":";
         Number(out, w.society.elapsed);
         out << ",\"tick\":" << w.society.ticks << ",\"counts\":{\"npcAlive\":" << alive
             << ",\"npcDead\":" << w.npcs.size() - alive << ",\"npcTotal\":" << w.npcs.size() << ",\"mobs\":" << mobs
@@ -224,10 +230,10 @@ namespace Monitoring
         out << ",\"stamina\":";
         Number(out, combat ? combat->stamina : w.player.stamina);
         out << ",\"seated\":" << seated << ",\"restVillage\":" << restVillage << ",\"healthRecoveryPerSecond\":";
-        Number(out, recovering && seated && w.player.health < 100 ? Game::HallHealthRecoveryPerSecond : 0);
+        Number(out, recovering && seated && w.player.health < 100 ? Game::SeatRecovery(w.player) : 0);
         out << ",\"staminaRecoveryPerSecond\":";
         Number(out, recovering && w.player.stamina < 100 ?
-                    (seated ? Game::HallStaminaRecoveryPerSecond : Game::WorldStaminaRecoveryPerSecond) : 0);
+                    Game::StaminaRecovery(w.player, seated) : 0);
         out << ",\"raidGraceSeconds\":";
         Number(out, w.society.playerRaidGrace);
         out << ",\"hitRecoverySeconds\":";

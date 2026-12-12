@@ -285,6 +285,34 @@ void CheckSuccessionAndStory()
     assert(loaded.deaths.size() == world.story.deaths.size());
 }
 
+void CheckRaidHealing()
+{
+    Game::World world;
+    Story::BeginBattle(world, 123, 1);
+    auto& raid = world.storyBattle;
+    raid.enemies.clear();
+    raid.elapsed = 30;
+    raid.spawnTimer = raid.shotTimer = 10;
+    LevelOne::Update(raid, .01f, {}, false);
+    assert(raid.bossState == 2 && raid.drops.size() == 1);
+
+    // Older saves can have a second, already attracted heal at the player's feet.
+    LevelOne::AddDrop(raid, raid.p, LevelOne::Healing);
+    raid.drops.back().attracted = true;
+    raid.magnetTimer = 10;
+    LevelOne::Hurt(raid, 18);
+    for (int i = 0; i < 30; ++i)
+    {
+        LevelOne::Update(raid, .01f, {}, false);
+    }
+    assert(raid.health == 82 && raid.drops.size() == 2);
+    for (int i = 0; i < 4; ++i)
+    {
+        LevelOne::Update(raid, .1f, {1, 0}, false);
+    }
+    assert(raid.health == 100 && raid.drops.size() == 1);
+}
+
 void CheckArenaBossPatterns()
 {
     Game::World world;
@@ -731,6 +759,7 @@ int main()
     CheckPrologueGuidance();
     CheckLocationQuestTargets();
     CheckSuccessionAndStory();
+    CheckRaidHealing();
     CheckArenaBossPatterns();
     CheckBossPhaseTwo();
     CheckBossRanks();

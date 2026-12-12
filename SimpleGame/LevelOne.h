@@ -402,6 +402,8 @@ namespace LevelOne
         std::uint64_t generation = 0;
         float equipmentDamageMultiplier = 1.f;
         float equipmentDamageTakenMultiplier = 1.f;
+        float skillRange = 0, skillCooldown = 1.f, extraPickupRadius = 0, extraInvulnerability = 0;
+        int soulExperience = 6;
     };
 
     inline Point EnemyFacing(const Session&, const Enemy& enemy)
@@ -496,7 +498,7 @@ namespace LevelOne
         return std::max(0.18f, 0.78f * std::pow(0.94f, (float)(level - 1)));
     }
 
-    inline float Cooldown(const Session& s) { return CooldownForLevel(s.level); }
+    inline float Cooldown(const Session& s) { return CooldownForLevel(s.level) * s.skillCooldown; }
 
     inline float EnemyStrength(const Session& s)
     {
@@ -530,14 +532,16 @@ namespace LevelOne
         }
     }
 
-    inline float Range(const Session& s)
+    inline float BaseRange(const Session& s)
     {
         return 260.0f + std::min(80, (s.level - 1) * 5);
     }
 
+    inline float Range(const Session& s) { return BaseRange(s) + s.skillRange; }
+
     inline float PickupRadius(const Session& s)
     {
-        return s.magnetTimer > 0 ? 620.0f : 76.0f + (s.level - 1) * 3;
+        return s.magnetTimer > 0 ? 620.0f : 76.0f + (s.level - 1) * 3 + s.extraPickupRadius;
     }
 
     inline float MoveSpeed(const Session& s)
@@ -858,7 +862,7 @@ namespace LevelOne
         {
             GameAudio::Emit(GameAudio::Cue::PlayerHurt, s.p.x, s.p.y, GameAudio::Space::Encounter);
         }
-        s.invulnerable = 0.85f;
+        s.invulnerable = 0.85f + s.extraInvulnerability;
         s.effects.push_back({s.p, 0.3f, false});
         if (s.health <= 0)
         {
@@ -969,8 +973,11 @@ namespace LevelOne
         s.effects.push_back({enemy.p, 0.3f, false});
     }
 
-    inline void CollectDrops(Session& s, float dt, bool collectAll = false)
+    inline void CollectDrops(Session& s, float dt, bool collectAll = false, const Point* previousPosition = nullptr)
     {
+        const int previousLevel = s.level;
+        const int previousWeapon = s.weapon;
+        bool collected = false;
         for (auto& drop : s.drops)
         {
             if (drop.amount <= 0)
@@ -981,7 +988,15 @@ namespace LevelOne
             {
                 continue;
             }
-            double d = Distance(s.p, drop.p);
+            const double d = Distance(s.p, drop.p);
+            // Raid healing requires stepping onto the drop, even for a saved magnet pickup.
+            if (s.encounter == 1 && drop.kind == Healing && !collectAll)
+            {
+                if (d > 14 || !previousPosition || Distance(*previousPosition, drop.p) <= 14)
+                {
+                    continue;
+                }
+            }
             if (d <= PickupRadius(s) || collectAll)
             {
                 drop.attracted = true;
@@ -992,11 +1007,12 @@ namespace LevelOne
             }
             if (d <= 14 || collectAll)
             {
+                collected = true;
                 switch (drop.kind)
                 {
                     case Soul:
                         s.souls += drop.amount;
-                        AddXp(s, drop.amount * 6);
+                        AddXp(s, drop.amount * s.soulExperience);
                         break;
                     case Weapon:
                         s.weapon = std::min(20, s.weapon + drop.amount);
@@ -1028,6 +1044,12 @@ namespace LevelOne
                 drop.p.x += direction.x * step;
                 drop.p.y += direction.y * step;
             }
+        }
+        if (collected)
+        {
+            const bool upgraded = s.level > previousLevel || s.weapon > previousWeapon;
+            GameAudio::Emit(upgraded ? GameAudio::Cue::Growth : GameAudio::Cue::Pickup,
+                            s.p.x, s.p.y, GameAudio::Space::Encounter);
         }
         s.drops.erase(
             std::remove_if(
@@ -1118,6 +1140,7 @@ namespace LevelOne
         s.invulnerable = std::max(0.0f, s.invulnerable - dt);
         s.magnetTimer = std::max(0.0f, s.magnetTimer - dt);
         s.shotTimer = std::max(0.0f, s.shotTimer - dt);
+        const Point previousPosition = s.p;
         MovePlayer(s, dt, input, sprint);
 
         s.flowTimer -= dt;
@@ -1183,10 +1206,6 @@ namespace LevelOne
             {
                 s.bossState = 2;
                 SpawnEnemy(s, Boss, CenterOf(Center, Center + 9));
-                if (s.encounter == 1)
-                {
-                    AddDrop(s, s.p, Healing);
-                }
             }
         }
 
@@ -1412,7 +1431,7 @@ namespace LevelOne
         {
             return;
         }
-        CollectDrops(s, dt, s.phase == Cleared);
+        CollectDrops(s, dt, s.phase == Cleared, &previousPosition);
         if (s.phase == Cleared)
         {
             s.enemies.clear();

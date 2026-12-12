@@ -194,6 +194,10 @@ namespace Wildlife
 
     inline void RewardPlayerKill(Game::World& w, const Game::Animal& animal)
     {
+        if (w.player.bread < 1000)
+        {
+            GameAudio::Emit(GameAudio::Cue::Pickup, w.player.p.x, w.player.p.y);
+        }
         w.player.bread = std::min(1000, w.player.bread + (animal.disasterBoss ? 12 : 1));
         w.player.echo[0] += animal.disasterBoss ? 8 : 1;
     }
@@ -290,7 +294,7 @@ namespace Wildlife
             double distance=Game::Distance(a.actor.p,w.player.p);
             auto before=a.actor.p;
             const bool danger=IsHostile(a);
-            const double detection=a.disasterBoss ? 350 : 155;
+            const double detection = a.disasterBoss ? 350 : Game::WeatherAt(w.time) == Game::Weather::Fog ? 100 : 155;
             const double pursuit=a.disasterBoss ? 530 : 300;
             const int previousTarget=a.actor.life.target;
             a.actor.life.target=0;

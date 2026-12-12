@@ -10,6 +10,8 @@
 #include "Wildlife.h"
 #include "WorldCombat.h"
 #include "PixelUi.h"
+#include "RainField.h"
+#include "RainDrawing.h"
 
 class GameScene
 {
@@ -109,7 +111,8 @@ public:
         VillageHallCourtNode,
         HeadmanBadgeNode,
         VillageHallInteriorNode,
-        VillageHallFurnitureNode
+        VillageHallFurnitureNode,
+        RainBandNode
     };
 
     Game::Vec Project(Game::Vec p) const
@@ -2089,6 +2092,7 @@ public:
             );
             marker.order = 1;
         }
+        SyncRain(scenery);
         graph.EndSync();
         RenderGraph(graph);
     }
@@ -2104,6 +2108,80 @@ private:
     };
 
     std::vector<BuildingFootprint> m_BuildingFootprints;
+
+    // Reuse a small number of depth-sorted actors, even in a storm.
+    struct RainBand
+    {
+        std::vector<Rain::Drop> drops;
+        std::vector<size_t> buildings;
+    };
+    std::array<RainBand, 64> m_RainBands;
+
+    void SyncRain(ActorId scenery)
+    {
+        if (!r.GetPostProcessing().enabled || Rain::Intensity(world.time, Game::WeatherAt(world.time)) <= 0)
+        {
+            return;
+        }
+        const auto origin = cameraOverride ? camera : world.player.p;
+        const auto center = IsometricView::Project({origin.x, origin.y, 0});
+        const double bandHeight = (height + 380 * zoom) / m_RainBands.size();
+        for (auto& band : m_RainBands)
+        {
+            band.drops.clear();
+            band.buildings.clear();
+        }
+        for (size_t i = 0; i < m_BuildingFootprints.size(); ++i)
+        {
+            const auto& rect = m_BuildingFootprints[i];
+            const int first = (int)((rect.center.y - rect.screenHalfSize.y) / bandHeight);
+            const int last = (int)((rect.center.y + rect.screenHalfSize.y) / bandHeight);
+            for (int b = std::max(0, first); b <= last && b < (int)m_RainBands.size(); ++b)
+            {
+                m_RainBands[b].buildings.push_back(i);
+            }
+        }
+        Rain::Sample(world.time, center, width, height, zoom, [&](const Rain::Drop& drop)
+        {
+            const int index = (int)(drop.groundY / bandHeight);
+            if (index < 0 || index >= (int)m_RainBands.size()) return;
+            auto& band = m_RainBands[index];
+            // Reject landings inside walls. Drops behind buildings are occluded
+            // by the normal actor sort, including those falling behind a roof.
+            for (size_t id : band.buildings)
+            {
+                const auto& building = m_BuildingFootprints[id];
+                const double dx = drop.x - building.center.x;
+                const double dy = drop.groundY - building.center.y;
+                if (std::abs(dx) > building.screenHalfSize.x || std::abs(dy) > building.screenHalfSize.y) continue;
+                const auto local = IsometricView::GroundFromScreen({dx / zoom, dy / zoom});
+                if (std::abs(local.x) <= building.halfSize.x && std::abs(local.y) <= building.halfSize.y) return;
+            }
+            band.drops.push_back(drop);
+        });
+        for (int i = 0; i < (int)m_RainBands.size(); ++i)
+        {
+            if (m_RainBands[i].drops.empty()) continue;
+            const double depth = (i + .5) * bandHeight;
+            const auto delta = IsometricView::GroundFromScreen({0, (depth - height * IsometricView::AnchorY) / zoom});
+            Place(graph, {RainBandNode, i}, scenery, {origin.x + delta.x, origin.y + delta.y}, i,
+                [this](int band)
+                {
+                    for (const auto& drop : m_RainBands[band].drops)
+                    {
+                        if (drop.splash < 0)
+                        {
+                            Rain::DrawStreak(r, drop.x - drop.elevation * drop.slope, drop.groundY - drop.elevation,
+                                             drop.length, drop.slope, drop.scale, drop.alpha);
+                        }
+                        else
+                        {
+                            Rain::DrawSplash(r, drop.x, drop.groundY, drop.scale, drop.splash, drop.alpha);
+                        }
+                    }
+                });
+        }
+    }
 
     double RegisterBuildingFootprint(Game::Vec center, IsometricView::Point halfSize)
     {

@@ -1,5 +1,6 @@
 #pragma once
 #include "GameWorld.h"
+#include "Weather.h"
 #include "NpcNavigation.h"
 #include <iostream>
 
@@ -1847,7 +1848,8 @@ namespace Society
                 if (village.production >= 20)
                 {
                     village.production -= 20;
-                    village.stock = std::min(1000, village.stock + 20 + 4 * village.tradeTech);
+                    const int supply = Game::WeatherRestock(Game::WeatherAt(w.time)) + 4 * village.tradeTech;
+                    village.stock = std::min(1000, village.stock + supply);
                     int index = (int)(&village - s.villages.data());
                     for (auto& n : w.npcs)
                     {
@@ -1927,9 +1929,14 @@ namespace Society
         return offer ? std::max(1, (offer->price * 83 + 50) / 100) : 0;
     }
 
+    inline int MerchantEquipmentPrice(const Game::World& w, int item)
+    {
+        return Game::WeatherPrice(MerchantEquipmentPrice(item), Game::WeatherAt(w.time));
+    }
+
     inline bool CanBuyEquipment(const Game::World& w, const Game::Npc& n, int item)
     {
-        const int price = MerchantEquipmentPrice(item);
+        const int price = MerchantEquipmentPrice(w, item);
         if (!price || w.player.indoors || !CanTrade(w, n) || !Game::CanAddEquipment(w.player, item) ||
             w.society.gold < price || n.life.gold > 1000000 - price)
         {
@@ -1945,7 +1952,7 @@ namespace Society
         {
             return false;
         }
-        const int price = MerchantEquipmentPrice(item);
+        const int price = MerchantEquipmentPrice(w, item);
         w.society.gold -= price;
         n.life.gold += price;
         w.player.ownedEquipment[item - Game::FirstEquipmentItem] = true;
@@ -1956,11 +1963,41 @@ namespace Society
         return true;
     }
 
-    inline bool CanBuyMarketEquipment(const Game::World& w, int village, int item)
+    inline int PotionPrice(const Game::World& w)
+    {
+        return Game::WeatherPrice(9, Game::WeatherAt(w.time));
+    }
+
+    inline bool CanBuyPotion(const Game::World& w, int village)
+    {
+        return village >= 0 && village < VillageCount && Game::NearbyVillageShop(w) == village &&
+            w.society.gold >= PotionPrice(w) && Game::CanAddPotion(w.player);
+    }
+
+    inline bool PlayerBuyPotion(Game::World& w, int village)
+    {
+        if (!CanBuyPotion(w, village)) return false;
+        const int price = PotionPrice(w);
+        w.society.gold -= price;
+        auto& treasury = w.society.villages[village].treasury;
+        treasury = std::min(SilverCap, treasury + price);
+        ++w.player.potions;
+        w.player.inventory = Game::InventoryLayout(w.player);
+        w.dirty = true;
+        return true;
+    }
+
+    inline int MarketEquipmentPrice(const Game::World& w, int item)
     {
         const auto* offer = Game::EquipmentOffer(item);
-        return offer && village >= 0 && village < VillageCount && Game::NearbyVillageShop(w) == village &&
-            w.society.gold >= offer->price && Game::CanAddEquipment(w.player, item);
+        return offer ? Game::WeatherPrice(offer->price, Game::WeatherAt(w.time)) : 0;
+    }
+
+    inline bool CanBuyMarketEquipment(const Game::World& w, int village, int item)
+    {
+        const int price = MarketEquipmentPrice(w, item);
+        return price > 0 && village >= 0 && village < VillageCount && Game::NearbyVillageShop(w) == village &&
+            w.society.gold >= price && Game::CanAddEquipment(w.player, item);
     }
 
     inline bool PlayerBuyMarketEquipment(Game::World& w, int village, int item)
@@ -1969,7 +2006,7 @@ namespace Society
         {
             return false;
         }
-        w.society.gold -= Game::EquipmentOffer(item)->price;
+        w.society.gold -= MarketEquipmentPrice(w, item);
         w.player.ownedEquipment[item - Game::FirstEquipmentItem] = true;
         w.player.inventory = Game::InventoryLayout(w.player);
         ++w.society.trades;
@@ -1983,9 +2020,14 @@ namespace Society
         return offer ? offer->price / 2 : 0;
     }
 
+    inline int MarketEquipmentSalePrice(const Game::World& w, int item)
+    {
+        return Game::WeatherPrice(MarketEquipmentSalePrice(item), Game::WeatherAt(w.time));
+    }
+
     inline bool CanSellMarketEquipment(const Game::World& w, int village, int item)
     {
-        const int price = MarketEquipmentSalePrice(item);
+        const int price = MarketEquipmentSalePrice(w, item);
         return price > 0 && village >= 0 && village < VillageCount && Game::NearbyVillageShop(w) == village &&
             w.society.gold <= 1000000 - price && Game::InventoryQuantity(w.player, item) > 0;
     }
@@ -1996,7 +2038,7 @@ namespace Society
         {
             return false;
         }
-        w.society.gold += MarketEquipmentSalePrice(item);
+        w.society.gold += MarketEquipmentSalePrice(w, item);
         w.player.ownedEquipment[item - Game::FirstEquipmentItem] = false;
         w.player.inventory = Game::InventoryLayout(w.player);
         ++w.society.trades;
@@ -2004,33 +2046,44 @@ namespace Society
         return true;
     }
 
+    inline int BreadPrice(const Game::World& w)
+    {
+        return Game::WeatherPrice(4, Game::WeatherAt(w.time));
+    }
+
+    inline int HerbSalePrice(const Game::World& w)
+    {
+        return Game::WeatherPrice(3, Game::WeatherAt(w.time));
+    }
+
+    inline bool CanPlayerTrade(const Game::World& w, const Game::Npc& n, bool buy)
+    {
+        if (!CanTrade(w, n)) return false;
+        const int price = buy ? BreadPrice(w) : HerbSalePrice(w);
+        return buy ? n.life.goods > 0 && w.society.gold >= price && n.life.gold <= SilverCap - price &&
+                         w.player.bread < 1000 :
+                     w.player.herbs > 0 && n.life.gold >= price && n.life.goods < 1000 &&
+                         w.society.gold <= SilverCap - price;
+    }
+
     inline bool PlayerTrade(Game::World& w, Game::Npc& n, bool buy)
     {
-        if (!CanTrade(w, n))
-        {
-            return false;
-        }
+        if (!CanPlayerTrade(w, n, buy)) return false;
         if (buy)
         {
-            if (n.life.goods <= 0 || w.society.gold < 4 || n.life.gold > 999996 || w.player.bread >= 1000)
-            {
-                return false;
-            }
+            const int price = BreadPrice(w);
             --n.life.goods;
             ++w.player.bread;
-            w.society.gold -= 4;
-            n.life.gold += 4;
+            w.society.gold -= price;
+            n.life.gold += price;
         }
         else
         {
-            if (w.player.herbs <= 0 || n.life.gold < 3 || n.life.goods >= 1000 || w.society.gold > 999997)
-            {
-                return false;
-            }
+            const int price = HerbSalePrice(w);
             --w.player.herbs;
             ++n.life.goods;
-            w.society.gold += 3;
-            n.life.gold -= 3;
+            w.society.gold += price;
+            n.life.gold -= price;
         }
         ++w.society.trades;
         Record(w, buy ? GoodsBought : GoodsSold, 0, n.id, 1);

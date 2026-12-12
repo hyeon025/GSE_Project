@@ -3,14 +3,14 @@
 
 namespace WorldCombat
 {
-    inline float Range(const Game::World& w) { return LevelOne::Range(w.levelOne); }
+    inline float Range(const Game::World& w) { return LevelOne::BaseRange(w.levelOne) + Game::SkillRange(w.player); }
 
     enum class TargetPolicy { PlayerAuto, PlayerManual, Npc };
 
     inline const Game::Animal* FindTarget(Game::World& w, Game::Vec from, TargetPolicy policy)
     {
         const Game::Animal* target = nullptr;
-        const double range = Range(w);
+        const double range = policy == TargetPolicy::Npc ? LevelOne::BaseRange(w.levelOne) : Range(w);
         const int hall = Game::VillageHallAt(from);
         double nearestSquared = range * range;
         for (auto& animal : w.wildlife)
@@ -43,7 +43,7 @@ namespace WorldCombat
         Game::WorldProjectile shot;
         shot.p = {from.x, from.y};
         shot.direction = {aim.x / length, aim.y / length};
-        shot.remaining = Range(w);
+        shot.remaining = ownerNpcId ? LevelOne::BaseRange(w.levelOne) : Range(w);
         shot.damage = damage;
         shot.speed = 430;
         shot.ownerNpcId = ownerNpcId;
@@ -60,7 +60,7 @@ namespace WorldCombat
 
         const float damage = LevelOne::BaseDamage(w.levelOne) * Game::EquipmentDamageMultiplier(w.player) + bonusDamage;
         w.worldAttackAim = FireProjectile(w, w.player.p, target->actor.p, damage, 0);
-        w.worldShotTimer = LevelOne::Cooldown(w.levelOne);
+        w.worldShotTimer = LevelOne::CooldownForLevel(w.levelOne.level) * Game::SkillCooldown(w.player);
         w.worldAttackAnimation = LevelOne::ShotAnimationDuration;
         return true;
     }
@@ -99,7 +99,7 @@ namespace WorldCombat
             }
 
             npc.monsterShotAim = FireProjectile(w, npc.p, target->actor.p, NpcShotDamage(w, npc, *target), npc.id);
-            const float cooldown = LevelOne::Cooldown(w.levelOne);
+            const float cooldown = LevelOne::CooldownForLevel(w.levelOne.level);
             npc.monsterShotCooldown = target->disasterBoss ? std::max(.65f, cooldown) : cooldown;
             npc.monsterShotAnimation = LevelOne::ShotAnimationDuration;
         }

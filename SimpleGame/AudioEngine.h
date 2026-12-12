@@ -16,6 +16,7 @@ namespace GameAudio
         float danger = 0;
         float activity = 0;
         bool audible = true;
+        bool indoors = false;
         std::uint64_t scene = 0;
         BattleScore battleScore = BattleScore::Regular;
     };

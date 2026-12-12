@@ -37,13 +37,25 @@ namespace GameAudio
         constexpr unsigned AffinityClip = 6;
         constexpr unsigned BossAreaImpactClip = AffinityClip + 1;
         constexpr unsigned BossProjectileAttackClip = BossAreaImpactClip + 1;
-        constexpr unsigned EffectClips = BossProjectileAttackClip + 1;
+        constexpr unsigned PickupClip = BossProjectileAttackClip + 1;
+        constexpr unsigned TradeClip = PickupClip + 1;
+        constexpr unsigned ConsumeClip = TradeClip + 1;
+        constexpr unsigned EquipClip = ConsumeClip + 1;
+        constexpr unsigned GrowthClip = EquipClip + 1;
+        constexpr unsigned EffectClips = GrowthClip + 1;
         constexpr unsigned EighthNote = SampleRate / 4;
         constexpr double Pi = 3.14159265358979323846;
         constexpr double Reach = 650.0;
         constexpr double BossReach = 1100.0;
-        constexpr float BattleTrackGain = .50f;
-        constexpr float BossTrackGain = .62f;
+        // Calibrated against the full village loop, before stereo panning.
+        constexpr float MusicGains[] = {0.49f, 0.54f, 0.65f, 0.60f, 0.64f, 0.64f};
+        static_assert(sizeof(MusicGains) / sizeof(float) == LoopVoices - VillageMusic, "Missing music gain");
+
+        float MusicVolume(unsigned track, float power, float duck)
+        {
+            const float gain = MusicGains[track - VillageMusic];
+            return std::sqrt(power) * gain * (track >= BattleMusic ? duck : 1.f);
+        }
 
         bool IsBossEffect(unsigned clip)
         {
@@ -108,6 +120,37 @@ namespace GameAudio
                              0.08 * std::sin(2.76 * phase) * std::exp(-40.0 * t));
         }
 
+        void AddRockfall(std::vector<double>& mix)
+        {
+            Noise debris;
+            debris.state = 0x8ED71A35u;
+            // A few large slabs break first, then smaller stones scatter.
+            for (int rock = 0; rock < 42; ++rock)
+            {
+                const double progress = rock / 41.0;
+                const double start = .024 + .93 * progress * progress + .012 * debris.Next();
+                const double mass = (1.0 - progress) * (.72 + .28 * debris.Next());
+                const double pitch = 92.0 + 440.0 * (1.0 - mass) + 44.0 * debris.Next();
+                const double decay = .018 + .058 * mass;
+                const double gain = (.035 + .12 * mass) * (1.0 + 1.8 * progress) *
+                                    (rock % 7 == 0 ? 1.9 : 1.0);
+                const auto first = static_cast<std::size_t>(start * SampleRate);
+                double body = 0;
+                for (std::size_t i = first; i < mix.size(); ++i)
+                {
+                    const double t = static_cast<double>(i - first) / SampleRate;
+                    if (t > decay * 6) break;
+                    const double grain = debris.Next();
+                    body += .28 * (grain - body);
+                    const double phase = 2 * Pi * pitch * t;
+                    const double snap = (grain - body) * std::exp(-145 * t);
+                    const double resonance = .46 * std::sin(phase) + .21 * std::sin(2.37 * phase);
+                    mix[i] += gain * (std::min)(1.0, t / .0007) * std::exp(-t / decay) *
+                              (snap + 1.5 * body + resonance);
+                }
+            }
+        }
+
         Pcm MakeBossAreaImpact(double duration)
         {
             struct Reflection
@@ -122,6 +165,7 @@ namespace GameAudio
             };
             const auto samples = static_cast<std::size_t>(duration * SampleRate);
             std::vector<double> mix(samples);
+            AddRockfall(mix);
             std::vector<double> room(samples);
             Noise noise;
             double crackHigh = 0.0;
@@ -139,11 +183,7 @@ namespace GameAudio
                 crackLow += 0.24 * (n - crackLow);
                 groundNoise += 0.055 * (n - groundNoise);
 
-                // The lightning crack falls away within 10 ms, ahead of the ground resonance.
-                const double crackDecay = (std::max)(0.0, 1.0 - t / 0.010);
-                const double crack = crackDecay * crackDecay *
-                    (0.72 * (crackHigh - crackLow) + 0.25 * std::sin(2.0 * Pi * 1840.0 * t) +
-                     0.16 * std::sin(2.0 * Pi * 3510.0 * t));
+                const double crack = (crackHigh - crackLow) * 1.35 * std::exp(-65.0 * t);
 
                 hammerPhase += 2.0 * Pi * (51.0 + 86.0 * std::exp(-43.0 * t)) / SampleRate;
                 const double hammer = 0.69 * std::sin(hammerPhase) * std::exp(-12.0 * t) +
@@ -151,13 +191,18 @@ namespace GameAudio
                     0.21 * std::sin(2.0 * Pi * 276.0 * t) * std::exp(-30.0 * t);
 
                 rollPhase += 2.0 * Pi * (38.0 + 26.0 * std::exp(-9.0 * t)) / SampleRate;
-                const double rollEnvelope = (1.0 - std::exp(-42.0 * t)) * std::exp(-6.7 * t) *
+                const double rollEnvelope = (1.0 - std::exp(-42.0 * t)) * std::exp(-3.1 * t) *
                     (0.72 + 0.28 * std::sin(2.0 * Pi * 12.0 * t));
                 const double roll = rollEnvelope * (0.26 * std::sin(rollPhase) +
-                    0.15 * std::sin(2.05 * rollPhase) + 0.35 * groundNoise);
+                    0.15 * std::sin(2.05 * rollPhase) + 0.09 * std::sin(3.12 * rollPhase) + 0.95 * groundNoise);
 
                 const double attack = (std::min)(1.0, t / 0.0004);
-                const double ground = attack * (hammer + roll);
+                // A second, lower collapse follows the initial fracture.
+                const double delay = (std::max)(0.0, t - .16);
+                const double settling = (1.0 - std::exp(-60.0 * delay)) * std::exp(-5.0 * delay);
+                const double collapse = settling * (1.1 * groundNoise + .21 * std::sin(rollPhase) +
+                                                    .13 * std::sin(2.63 * rollPhase));
+                const double ground = attack * (hammer + roll) + collapse + mix[i];
                 reflection += 0.12 * (ground + attack * 0.30 * crack - reflection);
                 room[i] = reflection;
                 double value = ground + attack * crack;
@@ -184,7 +229,11 @@ namespace GameAudio
 
         Pcm MakeEffect(unsigned kind)
         {
-            const double durations[EffectClips] = {0.16, 0.26, 0.44, 0.35, 1.65, 0.34, 0.38, 0.52, 0.29};
+            constexpr double durations[] = {
+                0.16, 0.26, 0.44, 0.35, 1.65, 0.34, 0.38, 1.18, 0.29,
+                0.20, 0.28, 0.24, 0.23, 0.68
+            };
+            static_assert(sizeof(durations) / sizeof(double) == EffectClips, "Missing effect duration");
             const double duration = durations[kind];
             if (kind == BossAreaImpactClip)
             {
@@ -228,14 +277,16 @@ namespace GameAudio
                                 0.10 * std::sin(2.0 * Pi * 287.0 * t) * std::exp(-t * 19.0);
                         break;
                     case 4:
-                        value = 0.36 * std::sin(2.0 * Pi * 660.0 * t) * std::exp(-t * 3.4) +
-                                0.15 * std::sin(2.0 * Pi * 1327.0 * t) * std::exp(-t * 5.2) +
-                                0.08 * std::sin(2.0 * Pi * 1811.0 * t) * std::exp(-t * 6.5);
+                        // A distant D4 bell, below the two-note affinity chime.
+                        value = 0.36 * std::sin(2.0 * Pi * 293.66 * t) * std::exp(-t * 2.7) +
+                                0.15 * std::sin(2.0 * Pi * 589.0 * t) * std::exp(-t * 4.2) +
+                                0.08 * std::sin(2.0 * Pi * 806.0 * t) * std::exp(-t * 6.5);
                         break;
                     case 5:
-                        value = 0.42 * std::sin(2.0 * Pi * 192.0 * t) * std::exp(-t * 28.0) +
-                                0.24 * low * std::exp(-t * 22.0) +
-                                0.11 * std::sin(2.0 * Pi * 873.0 * t) * std::exp(-t * 40.0);
+                        // A light wooden mallet with a hollow, short-lived resonance.
+                        value = 0.36 * std::sin(2.0 * Pi * 238.0 * t) * std::exp(-t * 23.0) +
+                                0.32 * low * std::exp(-t * 25.0) +
+                                0.19 * std::sin(2.0 * Pi * 542.0 * t) * std::exp(-t * 32.0);
                         break;
                     case AffinityClip:
                         // E5 to A5, with a short overlap and a softer first strike.
@@ -247,6 +298,32 @@ namespace GameAudio
                         value = (0.41 * std::sin(phase) + 0.15 * std::sin(2.03 * phase)) * std::exp(-22.0 * t) +
                                 0.19 * std::sin(2.0 * Pi * 148.0 * t) * std::exp(-14.0 * t) +
                                 0.18 * (n - low) * std::exp(-25.0 * t);
+                        break;
+                    case PickupClip:
+                        // A quick plucked D5-A5 fifth.
+                        value = 0.36 * Bell(t, 587.33, 33.0) + 0.44 * Bell(t - 0.053, 880.0, 25.0);
+                        break;
+                    case TradeClip:
+                        // Two coins strike, then one bounces.
+                        value = 0.34 * Bell(t, 1568.0, 32.0) + 0.31 * Bell(t - 0.061, 2093.0, 28.0) +
+                                0.22 * Bell(t - 0.108, 1583.0, 24.0) + 0.19 * (n - low) * std::exp(-95.0 * t);
+                        break;
+                    case ConsumeClip:
+                        // A soft rustle and a hollow gulp.
+                        phase += 2.0 * Pi * (155.0 + 245.0 * std::exp(-18.0 * t)) / SampleRate;
+                        value = 0.36 * low * std::exp(-18.0 * t) +
+                                0.42 * std::sin(phase) * (1.0 - std::exp(-42.0 * t)) * std::exp(-15.0 * t);
+                        break;
+                    case EquipClip:
+                        // A buckle slides, then clicks shut.
+                        value = 0.24 * (n - low) * std::exp(-32.0 * t) + 0.23 * Bell(t, 1140.0, 49.0) +
+                                0.46 * Bell(t - 0.062, 335.0, 31.0) + 0.32 * Bell(t - 0.062, 1820.0, 39.0);
+                        break;
+                    case GrowthClip:
+                        // Let the open fifth ring under the upper D major chord.
+                        value = 0.32 * Bell(t, 293.66, 6.5) + 0.31 * Bell(t - 0.068, 440.0, 7.0) +
+                                0.32 * Bell(t - 0.136, 587.33, 7.5) + 0.26 * Bell(t - 0.204, 739.99, 8.0) +
+                                0.30 * Bell(t - 0.204, 880.0, 8.5);
                         break;
                 }
                 pcm[i] = Sample(value * attack * tail);
@@ -1129,10 +1206,13 @@ namespace GameAudio
                     return StopVoice(voice);
                 }
                 const float remaining = Unit(static_cast<float>(1.0 - distance / voice.reach));
-                attenuation = remaining * remaining;
                 if (voice.bossEffect)
                 {
-                    attenuation = .58f + .42f * attenuation;
+                    attenuation = .68f + .32f * remaining * remaining;
+                }
+                else
+                {
+                    attenuation = remaining * remaining * (3.f - 2.f * remaining);
                 }
                 const double screenX = dx * IsometricView::AxisX - dy * IsometricView::AxisY;
                 pan = static_cast<float>((std::max)(-1.0, (std::min)(1.0, screenX / (voice.reach * 0.85))));
@@ -1198,7 +1278,7 @@ namespace GameAudio
 
         float BossMusicDuckGain() const
         {
-            return 1.f - .20f * Unit(bossDuckTime / .29f);
+            return 1.f - .12f * Unit(bossDuckTime / .29f);
         }
 
         void DuckForBossEffect()
@@ -1209,8 +1289,7 @@ namespace GameAudio
             {
                 if (levels[i] > 0)
                 {
-                    const float gain = i == BattleMusic ? BattleTrackGain : BossTrackGain;
-                    Check(loops[i]->SetVolume(levels[i] * gain * duck), "LoopVoice::SetVolume(boss effect)");
+                    Check(loops[i]->SetVolume(MusicVolume(i, levels[i], duck)), "LoopVoice::SetVolume(boss effect)");
                 }
             }
         }
@@ -1282,43 +1361,49 @@ namespace GameAudio
                 }
             }
 
-            const struct
-            {
-                float level, gain;
-            } mix[LoopVoices] = {
-                {village * (1.0f - danger), 0.115f},
-                {0.28f + 0.72f * village, 0.085f},
-                {village * danger, 0.125f},
-                {battle ? 0.0f : village, 0.48f},
-                {battle ? 0.0f : 1.0f - village, 0.46f},
-                {battleTrack == BattleMusic ? 1.0f : 0.0f, BattleTrackGain},
-                {battleTrack == RaidCaptainMusic ? 1.0f : 0.0f, BossTrackGain},
-                {battleTrack == AbelonMusic ? 1.0f : 0.0f, BossTrackGain},
-                {battleTrack == EnochMusic ? 1.0f : 0.0f, BossTrackGain}
+            const float ambience[AmbientLoops] = {
+                village * (1.f - danger) * .085f,
+                (context.indoors ? .22f : .45f + .55f * village) * .125f,
+                village * danger * .095f
             };
-
-            const float ambientStep = elapsed / 2.0f;
-            const float musicStep = (std::min)(elapsed, 0.1f) / 1.6f;
-            const float fastMusicStep = (std::min)(elapsed, 0.05f) / 0.25f;
-            const bool fadingIntoBossOrInterlude = battle && battleTrack != BattleMusic;
-            const float duck = BossMusicDuckGain();
-            for (unsigned i = 0; i < LoopVoices; ++i)
+            for (unsigned i = 0; i < AmbientLoops; ++i)
             {
-                float step = musicStep;
-                if (i < AmbientLoops)
+                const float level = Approach(levels[i], battle ? 0.f : ambience[i], elapsed * .0625f);
+                if (level != levels[i])
                 {
-                    step = ambientStep;
+                    levels[i] = level;
+                    Check(loops[i]->SetVolume(level), "LoopVoice::SetVolume(ambient)");
                 }
-                else if (i >= RaidCaptainMusic || (i == BattleMusic && fadingIntoBossOrInterlude))
-                {
-                    step = fastMusicStep;
-                }
-                const float level = Approach(levels[i], mix[i].level, step);
+            }
+
+            // Move all music tracks by the same fraction, even when entering
+            // battle midway through a village/wilderness crossfade.
+            std::array<float, LoopVoices> target = {};
+            if (!battle)
+            {
+                target[VillageMusic] = village;
+                target[WildernessMusic] = 1.f - village;
+            }
+            else if (battleTrack < LoopVoices)
+            {
+                target[battleTrack] = 1.f;
+            }
+            float largestChange = 0.f;
+            for (unsigned i = VillageMusic; i < LoopVoices; ++i)
+            {
+                largestChange = (std::max)(largestChange, std::abs(target[i] - levels[i]));
+            }
+            const float duration = battle && battleTrack != BattleMusic ? .25f : 1.6f;
+            const float step = (std::min)(elapsed, .1f) / duration;
+            const float blend = largestChange > step ? step / largestChange : 1.f;
+            const float duck = BossMusicDuckGain();
+            for (unsigned i = VillageMusic; i < LoopVoices; ++i)
+            {
+                const float level = blend == 1.f ? target[i] : levels[i] + (target[i] - levels[i]) * blend;
                 if (level != levels[i] || (i >= BattleMusic && level > 0.f && duck != previousDuck))
                 {
                     levels[i] = level;
-                    const float gain = mix[i].gain * (i >= BattleMusic ? duck : 1.f);
-                    Check(loops[i]->SetVolume(level * gain), "LoopVoice::SetVolume(fade)");
+                    Check(loops[i]->SetVolume(MusicVolume(i, level, duck)), "LoopVoice::SetVolume(fade)");
                 }
             }
             activityTimer -= elapsed;
@@ -1337,7 +1422,7 @@ namespace GameAudio
                             true,
                             context.listenerX + random.Next() * 190.0,
                             context.listenerY + random.Next() * 190.0,
-                            clip == 4 ? 0.13f : 0.19f
+                            clip == 4 ? 0.22f : 0.37f
                         );
                     }
                 }
@@ -1362,31 +1447,46 @@ namespace GameAudio
             switch (cue)
             {
                 case Cue::Attack:
-                    effect = {0, 0.55f, 0.04f};
+                    effect = {0, 0.59f, 0.04f};
                     break;
                 case Cue::MonsterHit:
-                    effect = {1, 0.62f, 0.055f};
+                    effect = {1, 0.52f, 0.055f};
                     break;
                 case Cue::PlayerHurt:
-                    effect = {2, 0.78f, 0.10f};
+                    effect = {2, 0.44f, 0.10f};
                     break;
                 case Cue::ResidentHurt:
-                    effect = {3, 0.64f, 0.085f};
+                    effect = {3, 0.56f, 0.085f};
                     break;
                 case Cue::AffinityGain:
-                    effect = {AffinityClip, 0.83f, 0.22f};
+                    effect = {AffinityClip, 0.48f, 0.22f};
                     break;
                 case Cue::BossAreaImpact:
-                    effect = {BossAreaImpactClip, 0.95f, 0.0f, BossReach};
+                    effect = {BossAreaImpactClip, 0.74f, 0.08f, BossReach};
                     break;
                 case Cue::BossProjectileAttack:
-                    effect = {BossProjectileAttackClip, 0.82f, 0.0f, BossReach};
+                    effect = {BossProjectileAttackClip, 0.62f, 0.06f, BossReach};
+                    break;
+                case Cue::Pickup:
+                    effect = {PickupClip, 0.36f, 0.15f};
+                    break;
+                case Cue::Trade:
+                    effect = {TradeClip, 0.35f, 0.20f};
+                    break;
+                case Cue::Consume:
+                    effect = {ConsumeClip, 0.43f, 0.22f};
+                    break;
+                case Cue::Equip:
+                    effect = {EquipClip, 0.40f, 0.19f};
+                    break;
+                case Cue::Growth:
+                    effect = {GrowthClip, 0.44f, 0.68f};
                     break;
                 default:
                     return;
             }
             const bool player = cue == Cue::PlayerHurt;
-            const bool centered = player || cue == Cue::AffinityGain;
+            const bool centered = player || cue == Cue::AffinityGain || (cue >= Cue::Pickup && cue <= Cue::Growth);
             if (!centered)
             {
                 if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(context.listenerX) ||

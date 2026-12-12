@@ -20,6 +20,7 @@
 #include "PlayerProfile.h"
 #include "PlayerSprint.h"
 #include "Affinity.h"
+#include "Weather.h"
 
 namespace Game
 {
@@ -231,9 +232,28 @@ namespace Game
         std::array<int, EquipmentSlotCount> equipped = {};
         Ability ability = Fate;
         std::array<int, AbilityCount> training = {};
+        std::array<int, AbilityCount> skills = {};
         std::array<int, 7> echo = {};
         double exploration = 0;
     };
+
+    constexpr int SkillsPerTree = 3;
+
+    inline bool HasSkill(const Player& player, Ability ability, int node)
+    {
+        return ability >= Body && ability < AbilityCount && node >= 0 && node < SkillsPerTree &&
+               (player.skills[ability] & (1 << node)) != 0;
+    }
+
+    inline float SkillCooldown(const Player& player)
+    {
+        return HasSkill(player, Sense, 1) ? .90f : 1.f;
+    }
+
+    inline float SkillRange(const Player& player)
+    {
+        return HasSkill(player, Sense, 0) ? 35.f : 0.f;
+    }
 
     inline bool OwnsEquipment(const Player& player, int item)
     {
@@ -254,7 +274,9 @@ namespace Game
     inline float EquipmentDamageMultiplier(const Player& player)
     {
         const auto* offer = EquipmentOffer(EquippedItem(player, EquipmentSlot::Weapon));
-        return offer ? 1.f + offer->bonusPercent / 100.f : 1.f;
+        const int attack = (offer ? offer->bonusPercent : 0) + (HasSkill(player, Body, 0) ? 8 : 0) +
+                           (HasSkill(player, Body, 1) ? 10 : 0);
+        return 1.f + attack / 100.f;
     }
 
     inline float EquipmentDamageTakenMultiplier(const Player& player)
@@ -265,7 +287,19 @@ namespace Game
             const auto* offer = EquipmentOffer(EquippedItem(player, static_cast<EquipmentSlot>(i)));
             if (offer) defense += offer->bonusPercent;
         }
-        return 1.f - std::min(defense, 34) / 100.f;
+        const int protection = (HasSkill(player, Body, 2) ? 8 : 0) + (HasSkill(player, Matter, 2) ? 6 : 0);
+        return 1.f - (std::min(defense, 34) + protection) / 100.f;
+    }
+
+    inline void ApplyCombatBonuses(const Player& player, LevelOne::Session& level)
+    {
+        level.equipmentDamageMultiplier = EquipmentDamageMultiplier(player);
+        level.equipmentDamageTakenMultiplier = EquipmentDamageTakenMultiplier(player);
+        level.skillRange = SkillRange(player);
+        level.skillCooldown = SkillCooldown(player);
+        level.extraPickupRadius = HasSkill(player, Sense, 2) ? 40.f : 0.f;
+        level.soulExperience = HasSkill(player, Fate, 0) ? 8 : 6;
+        level.extraInvulnerability = HasSkill(player, Fate, 2) ? .15f : 0.f;
     }
 
     inline int InventoryQuantity(const Player& player, int item)
@@ -374,19 +408,29 @@ namespace Game
         return player.bread > 0 && health > 0 && health < maxHealth;
     }
 
+    inline float BreadPower(const Player& player)
+    {
+        return BreadHealing + (HasSkill(player, Life, 0) ? 10.f : 0.f);
+    }
+
     inline float EatBread(Player& player, float& health, float maxHealth)
     {
         if (!CanEatBread(player, health, maxHealth))
         {
             return 0.f;
         }
-        const float restored = std::min(BreadHealing, maxHealth - health);
+        const float restored = std::min(BreadPower(player), maxHealth - health);
         --player.bread;
         health += restored;
         return restored;
     }
 
     constexpr float PotionHealing = 55.f;
+
+    inline float PotionPower(const Player& player)
+    {
+        return PotionHealing + (HasSkill(player, Life, 1) ? 20.f : 0.f);
+    }
 
     inline bool CanDrinkPotion(const Player& player, float health, float maxHealth)
     {
@@ -396,7 +440,7 @@ namespace Game
     inline float DrinkPotion(Player& player, float& health, float maxHealth)
     {
         if (!CanDrinkPotion(player, health, maxHealth)) return 0.f;
-        const float restored = std::min(PotionHealing, maxHealth - health);
+        const float restored = std::min(PotionPower(player), maxHealth - health);
         health += restored;
         if (--player.potions == 0) player.inventory = InventoryLayout(player);
         return restored;
@@ -465,6 +509,39 @@ namespace Game
             dirty = true;
         }
     };
+
+    inline int SkillPoints(const World& w)
+    {
+        int training = 0, spent = 0;
+        for (int i = 0; i < AbilityCount; ++i)
+        {
+            training += w.player.training[i];
+            for (int node = 0; node < SkillsPerTree; ++node)
+            {
+                spent += HasSkill(w.player, static_cast<Ability>(i), node);
+            }
+        }
+        return std::max(w.levelOne.level, w.storyBattle.level) + training / 5 - spent;
+    }
+
+    inline bool CanLearnSkill(const World& w, Ability ability, int node)
+    {
+        if (ability < Body || ability >= AbilityCount || node < 0 || node >= SkillsPerTree ||
+            HasSkill(w.player, ability, node) || SkillPoints(w) <= 0)
+        {
+            return false;
+        }
+        return node == 0 ? ability == w.player.ability || w.player.training[ability] > 0 :
+                           HasSkill(w.player, ability, 0);
+    }
+
+    inline bool LearnSkill(World& w, Ability ability, int node)
+    {
+        if (!CanLearnSkill(w, ability, node)) return false;
+        w.player.skills[ability] |= 1 << node;
+        w.dirty = true;
+        return true;
+    }
 
     inline bool MoveBagEquipment(World& w, int bagIndex, EquipmentSlot slot)
     {
@@ -904,6 +981,17 @@ namespace Game
     constexpr float HallStaminaRecoveryPerSecond = 16.f;
     constexpr float WorldStaminaRecoveryPerSecond = 6.f;
 
+    inline float StaminaRecovery(const Player& p, bool seated)
+    {
+        return (seated ? HallStaminaRecoveryPerSecond : WorldStaminaRecoveryPerSecond) +
+               (HasSkill(p, Mind, 0) ? 2.f : 0.f);
+    }
+
+    inline float SeatRecovery(const Player& p)
+    {
+        return HallHealthRecoveryPerSecond + (HasSkill(p, Life, 2) ? 3.f : 0.f);
+    }
+
     inline void RecoverPlayerVitals(World& w, float dt)
     {
         auto& p = w.player;
@@ -912,9 +1000,9 @@ namespace Game
             return;
         }
         const bool seated = ActiveHallSeat(p) >= 0;
-        const float staminaRate = seated ? HallStaminaRecoveryPerSecond : WorldStaminaRecoveryPerSecond;
+        const float staminaRate = StaminaRecovery(p, seated);
         const float stamina = std::min(100.f, p.stamina + dt * staminaRate);
-        const float health = seated ? std::min(100.f, p.health + dt * HallHealthRecoveryPerSecond) : p.health;
+        const float health = seated ? std::min(100.f, p.health + dt * SeatRecovery(p)) : p.health;
         if (stamina != p.stamina || health != p.health)
         {
             p.stamina = stamina;
@@ -1669,6 +1757,26 @@ namespace Game
     }
 
     inline float LearnedAbilityCost(int proficiency) { return 25.f - proficiency / 10; }
+    inline float AbilityCost(const Player& player, bool secondary, int proficiency = 0)
+    {
+        const float base = secondary ? LearnedAbilityCost(proficiency) : 25.f;
+        return base - (HasSkill(player, Mind, secondary ? 2 : 1) ? 5.f : 0.f);
+    }
+
+    inline int HerbYield(const World& w)
+    {
+        return WeatherAt(w.time) == Weather::Rain ? 2 : 1;
+    }
+
+    inline int CacheWood(const World& w)
+    {
+        return 2 + (WeatherAt(w.time) == Weather::Storm ? 2 : 0) + (HasSkill(w.player, Matter, 0) ? 1 : 0);
+    }
+
+    inline int RepairWood(const Player& player)
+    {
+        return HasSkill(player, Matter, 1) ? 1 : 2;
+    }
     inline float LearnedHealing(Ability ability, int proficiency)
     {
         return ability == Life ? 3.f + .37f * proficiency : 4.f + .2f * proficiency;
@@ -1857,7 +1965,7 @@ namespace Game
             return false;
         }
         const Player& p = w.player;
-        f << std::setprecision(17) << "GSE_WORLD 15\n" << w.time << ' ' << w.deaths << '\n';
+        f << std::setprecision(17) << "GSE_WORLD 16\n" << w.time << ' ' << w.deaths << '\n';
         f << p.p.x << ' ' << p.p.y << ' ' << p.checkpoint.x << ' ' << p.checkpoint.y << ' ' << p.health << ' '
           << p.stamina << ' ' << p.bread << ' ' << p.herbs << ' ' << p.wood << ' ' << p.fragments << ' '
           << (int)p.ability << ' ' << p.exploration << '\n';
@@ -1929,6 +2037,9 @@ namespace Game
         f << "DISASTER 1 " << disaster.nextAt << ' ' << disaster.expiresAt << ' ' << disaster.village << ' '
           << disaster.position.x << ' ' << disaster.position.y << ' ' << disaster.health << ' '
           << disaster.maxHealth << '\n';
+        f << "SKILLS 1";
+        for (int mask : p.skills) f << ' ' << mask;
+        f << '\n';
         f.flush();
         bool ok = f.good();
         f.close();
@@ -2008,7 +2119,7 @@ namespace Game
         Player& p = result.player;
         std::string magic;
         int version = 0, ability = 0;
-        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 15)
+        if (!(f >> magic >> version) || magic != "GSE_WORLD" || version < 1 || version > 16)
         {
             return false;
         }
@@ -2289,6 +2400,17 @@ namespace Game
                 {
                     return false;
                 }
+            }
+            if (version >= 16)
+            {
+                int skillVersion = 0;
+                if (!(f >> section >> skillVersion) || section != "SKILLS" || skillVersion != 1) return false;
+                for (int& mask : p.skills)
+                {
+                    if (!(f >> mask) || mask < 0 || mask >= (1 << SkillsPerTree) ||
+                        (mask != 0 && !(mask & 1))) return false;
+                }
+                if (SkillPoints(result) < 0) return false;
             }
             if (version >= 13 && (BagEquipmentCount(p) > BagEquipmentLimit(p) || p.inventory != InventoryLayout(p)))
             {
